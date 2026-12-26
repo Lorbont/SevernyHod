@@ -7,3 +7,5 @@
 *.glb binary
 *.blend binary
 *.png binary
+*.import text eol=lf
+*.uid text eol=lf
