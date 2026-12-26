@@ -107,6 +107,7 @@ func _initialize():
 	var custom=combat.equipped(g,2,"carbine")
 	var total=w.mass(w.data.bins.bag2)
 	for mod_key in w.Rifle.OPTIONS:
+		if not w.Rifle.slot(mod_key) in w.Rifle.FIT: continue
 		var spare_part=w.data.bins.bag2.filter(func(t):return t.k==mod_key)[0]
 		var base=combat.part(custom,w.Rifle.slot(mod_key))
 		expect(act(2,"swap","armory",custom.id,"",spare_part.id),"install "+mod_key)

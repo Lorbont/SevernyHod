@@ -13,6 +13,12 @@ var sight:=0.0
 func build(k):
 	kind=k
 	body=group(self)
+	if k=="katana":
+		Blade.build(body,k)
+		tank=item(self,"pc80")
+		for i in 7:
+			plume.append(ball(self,Vector3.ZERO,Vector3.ONE*.03,mat("d3e6e3",0,.36)))
+		return
 	if k=="hammer":
 		tool_model(body,k,false,true)
 		batch(body)
@@ -45,6 +51,9 @@ func pose(actor,g,id,p,first,dt):
 	var check:=sin(u*PI) if a=="check" else 0.0
 	var change:=sin(u*PI) if a=="exchange" else 0.0
 	var reload:=sin(PI*smoothstep(0,1,u)) if a=="reload" else 0.0
+	if kind=="katana":
+		blade_pose(actor,p,r,a,elapsed,take_out,first,check,change)
+		return
 	var boost:bool=a=="smash"
 	var breath:=0.007*sin(g.time*3+p.walk)
 	sight=move_toward(sight,1 if b.aim else 0,dt*6.2)
@@ -113,3 +122,44 @@ func pose(actor,g,id,p,first,dt):
 			var start:=Vector3(-0.251,0.156,0) if hammer else Vector3(.368 if Rifle.has(r,"barrel_long") else .325,.032,0)
 			n.position=start+Vector3((-0.41 if hammer else 0.39)*v,0.18*v+sin(i*7.9)*v*0.18,cos(i*13.4)*0.156*v)
 			n.scale=Vector3.ONE*(0.012+sin(v*PI)*0.058)
+
+func blade_pose(actor,p,r,a,t,take,first,check,change):
+	Blade.fit(body.get_node("KT"),r)
+	var power:bool=a=="smash"
+	var cut:bool=a in ["sweep","chop","smash"]
+	var side:=1.0 if a=="sweep" else -1.0
+	var draw_back:=smoothstep(0,.15,t) if a=="wind" else 0.0
+	var angle:float=1.86+check*.97
+	var pitch:float=.62+draw_back*.86
+	var thrust:=0.0
+	if cut:
+		var step:=smoothstep(.085,.35,t)
+		var recovery:=smoothstep(.35,Blade.stats(r).reset if power else Blade.stats(r).cycle,t)
+		var arc:=sin(PI*step)
+		thrust=arc*(.26 if power else .185)
+		var wind:=1.0 if power else smoothstep(0,.085,t)
+		angle=lerpf(angle,PI/2+side*(step-.5)*(1.12 if power else 2.45),wind*(1-recovery))
+		pitch=lerpf(pitch,lerpf(1.48 if power else .67,-.62 if power else -.27,step),wind*(1-recovery))
+	var pos=Vector3(.269+cos(angle)*.17,1.235+sin(pitch)*.144,-.32-thrust)
+	if first: pos+=Vector3(.015,-.03,-.12)
+	pos=pos.lerp(Vector3(.125,1.34,-.42),maxf(change,check))
+	var aim=Basis(Vector3.RIGHT,clampf(p.pitch,-1,1))
+	var rot=aim*Basis(Vector3.UP,angle)*Basis(Vector3.BACK,pitch)*Basis(Vector3.RIGHT,check*.84)
+	var eye=Vector3.UP*1.52
+	var goal=Transform3D(rot,eye+aim*(pos-eye))
+	if take<1:
+		goal=(actor.global_transform.affine_inverse()*actor.equipment.katana.global_transform).interpolate_with(goal,take)
+	transform=goal
+	goals[1]=to_global(Vector3(.019,0,0))
+	two_hands=power or a=="wind" or change>0
+	tank.visible=change>.09 and change<.99
+	tank.scale=Vector3.ONE*.13
+	tank.position=Vector3(.193,-change*.185,0)
+	tank.rotation.z=PI/2
+	goals[0]=to_global(tank.position if change>0 else Vector3(-.076,0,0))
+	for i in plume.size():
+		var v:float=(t-.18-i*.013)/.32
+		plume[i].visible=power and v>=0 and v<1
+		if plume[i].visible:
+			plume[i].position=Vector3(.18+.21*v,v*.15,v*cos(i)*.12)
+			plume[i].scale=Vector3.ONE*(.01+.034*sin(PI*v))

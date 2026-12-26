@@ -10,7 +10,7 @@ var next_uid := 100
 var message := ""
 const Rifle=preload("res://src/rifle.gd")
 const Vest=preload("res://src/vest.gd")
-const TOOLS = ["hammer","carbine"]
+const TOOLS = ["hammer","carbine","katana"]
 var field = preload("res://src/field.gd").new()
 signal sound(kind, source)
 
@@ -588,7 +588,7 @@ func service(g,id,op,key,number,part_id) -> bool:
 	var status := "Диагностика"
 	if key=="armory":
 		if not r.k in TOOLS and not (op=="repair" and r.k in cfg.moduleRepair):
-			return refuse("Нужен молот или карабин")
+			return refuse("Выберите оружие или модуль")
 		if op in ["swap","remove"]:
 			var part = by_id(rows,part_id) if op=="swap" else tank
 			if not part or not recipes[r.k].needs.has(Rifle.slot(part.k)) or part.k=="body" or part.n != 1:

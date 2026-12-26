@@ -269,7 +269,7 @@ func grid(name,x):
 			tile(Rect2(area.end-Vector2(29,22),Vector2(29,22)),Color("f6eddde8"))
 			word(area.end.x-29,area.end.y-5,str(r.n),15,FG,29,HORIZONTAL_ALIGNMENT_CENTER)
 		if name==bag and w.data.equipped.get(game.local_id,{}).get(r.k)==r.id:
-			word(area.position.x+9,area.end.y-9,"НА ПОЯСЕ" if r.k=="hammer" else ("НАДЕТО" if r.k=="vest" else "НА СПИНЕ"),13,MINT)
+			word(area.position.x+9,area.end.y-9,"НА ПОЯСЕ" if r.k in ["hammer","katana"] else ("НАДЕТО" if r.k=="vest" else "НА СПИНЕ"),13,MINT)
 	if dragged:
 		var cell:=cell_at(name,x)
 		if cell>=0:
@@ -357,14 +357,14 @@ func ingredients(output,top,loaded:=false) -> bool:
 			if w.Rifle.slot(alt)==k: have+=w.count(w.data.bins[bag],alt)
 		if have<n:
 			enough=false
-		tile(Rect2(SIDE_R,top,528,30 if output=="carbine" else 45),TILE)
-		icon(k,Vector2(SIDE_R+30,top+(15 if output=="carbine" else 22)),32 if output=="carbine" else 47)
+		tile(Rect2(SIDE_R,top,528,30 if output in ["carbine","katana"] else 45),TILE)
+		icon(k,Vector2(SIDE_R+30,top+(15 if output in ["carbine","katana"] else 22)),32 if output in ["carbine","katana"] else 47)
 		var title: String=w.items[k].title
 		if k=="coal":
 			title+="   ·   топливо"
-		word(SIDE_R+62,top+(21 if output=="carbine" else 29),title,17)
-		word(SIDE_R,top+(21 if output=="carbine" else 29),"✓   %d"%n if loaded else "%d  /  %d"%[have,n],18,MINT if loaded or have>=n else BAD,504,HORIZONTAL_ALIGNMENT_RIGHT)
-		top+=33 if output=="carbine" else 49
+		word(SIDE_R+62,top+(21 if output in ["carbine","katana"] else 29),title,17)
+		word(SIDE_R,top+(21 if output in ["carbine","katana"] else 29),"✓   %d"%n if loaded else "%d  /  %d"%[have,n],18,MINT if loaded or have>=n else BAD,504,HORIZONTAL_ALIGNMENT_RIGHT)
+		top+=33 if output in ["carbine","katana"] else 49
 	return enough
 
 
@@ -481,9 +481,10 @@ func info(r):
 		if k in w.TOOLS or k=="vest":
 			var worn:bool=w.data.equipped.get(game.local_id,{}).get(k)==r.id
 			var quick:String="1    Достать молот" if k=="hammer" else "2    Достать карабин    ·    Болтов %d / %d"%[r.get("rounds",[]).size(),w.Rifle.capacity(r)]
+			if k=="katana": quick="3    Достать катану     ·     ПКМ    Усиленный удар"
 			if k=="vest": quick="H   Общий пар Р-160 / автономное питание"
 			word(SIDE_R,679,quick if worn else "Закрепите на персонаже для быстрого доступа.",16,MINT)
-			button("mount",SIDE_R,702,310,"Снять с крепления" if worn else ("На пояс" if k=="hammer" else ("Надеть" if k=="vest" else "На спину")),1)
+			button("mount",SIDE_R,702,310,"Снять с крепления" if worn else ("На пояс" if k in ["hammer","katana"] else ("Надеть" if k=="vest" else "На спину")),1)
 			button("book",1042,702,206,"К рецепту",2)
 		else:
 			button("book",SIDE_R,702,528,"К рецепту" if w.recipes.has(k) else "Посмотреть применение",2)
@@ -717,7 +718,7 @@ func handle(e):
 
 
 func spares(r):
-	if r.k=="carbine": return w.data.bins[bag].filter(func(p):return p.k=="pc80")
+	if r.k in ["carbine","katana"]: return w.data.bins[bag].filter(func(p):return p.k=="pc80")
 	return w.data.bins[bag].filter(func(p):return p.k!="body" and w.recipes[r.k].needs.has(w.Rifle.slot(p.k)))
 
 
@@ -734,6 +735,8 @@ func service_panel(job):
 		word(SIDE_R,231,"Стенд ПМ-01 и ПК-01",21,HONEY)
 		if idle and r and r.k=="vest":
 			button("mods",SIDE_R,242,528,"Оснастить ЭЖ-01",1,39)
+		elif idle and r and r.k=="katana":
+			button("mods",SIDE_R,242,528,"Модифицировать КТ-01",1,39)
 		elif idle and r and r.k=="carbine":
 			button("mods",SIDE_R,242,528,"Модифицировать ПК-01",1,39)
 		else:
@@ -800,6 +803,8 @@ func service_panel(job):
 
 const SLOTS={"barrel":"Ствол","adjuster":"Паровой блок","butt":"Приклад","foreend":"Цевьё","feed":"Магазин"}
 const CARDS=[Vector2(50,119),Vector2(350,119),Vector2(653,119),Vector2(194,491),Vector2(534,491)]
+const Blade=preload("res://src/katana.gd")
+var sword_mode:=false
 var armor_mode:=false
 var armor_model
 var modifying:=false
@@ -818,14 +823,16 @@ func enter_mods():
 		studio=scene(1350,750,.39)
 		pivot=Node3D.new()
 		studio.add_child(pivot)
-		assembly=w.Rifle.build(pivot,"carbine")
-		assembly.position=Vector3(-.052,-.015,0)
+	if assembly: assembly.free()
+	sword_mode=selected().k=="katana"
+	assembly=Blade.build(pivot,"katana") if sword_mode else w.Rifle.build(pivot,"carbine")
+	assembly.position=Vector3(-.375,0,0) if sword_mode else Vector3(-.052,-.015,0)
 	armor_mode=selected().k=="vest"
 	assembly.visible=not armor_mode
 	if armor_model: armor_model.visible=false
 	modifying=true
 	draft_key=""
-	socket="front" if armor_mode else "barrel"
+	socket="front" if armor_mode else ("edge" if sword_mode else "barrel")
 	candidate=0
 	offset_mod=0
 	reset_angle()
@@ -851,11 +858,11 @@ func fitted(r,s):
 
 func refresh_mods():
 	var r=selected()
-	if not r or r.k!=("vest" if armor_mode else "carbine") or key!="armory" or w.data.jobs.armory.phase!="idle":
+	if not r or r.k!=("vest" if armor_mode else ("katana" if sword_mode else "carbine")) or key!="armory" or w.data.jobs.armory.phase!="idle":
 		leave_mods()
 		return
 	var stamp:="%d/%d/%d/%s"%[w.data.revision,chosen,candidate,socket]
-	studio.get_camera_3d().size=(.85 if armor_mode else .39)/zoom
+	studio.get_camera_3d().size=(.85 if armor_mode else (.71 if sword_mode else .39))/zoom
 	studio.render_target_update_mode=SubViewport.UPDATE_ALWAYS
 	if draft_key==stamp: return
 	draft_key=stamp
@@ -868,6 +875,7 @@ func refresh_mods():
 	if armor_mode:
 		if armor_model: armor_model.free()
 		armor_model=goods.item(pivot,"vest",Vector3.ZERO,1.0,true,draft)
+	elif sword_mode: Blade.fit(assembly,draft)
 	else:
 		w.Rifle.fit(assembly,draft)
 
@@ -904,7 +912,7 @@ func mod_input(e):
 		elif cmd=="strip":
 			var old=w.Vest.part(selected(),socket)
 			if old: game.order("strip_vest",key,chosen,"",old.id)
-		elif cmd in SLOTS:
+		elif cmd in SLOTS or cmd in Blade.SLOTS:
 			socket=cmd
 			candidate=0
 			offset_mod=0
@@ -916,6 +924,10 @@ func mod_input(e):
 		else: candidate=int(cmd)
 		return
 	turning=Rect2(32,90,900,500).has_point(mouse)
+
+func blade_metrics(r):
+	var m=Blade.stats(r)
+	return [w.unit_mass(r),m.cut,m.power,m.cost,m.cycle,m.reset,m.draw,m.reach]
 
 func metrics(r):
 	var c=w.cfg.combat
@@ -932,8 +944,8 @@ func draw_mods(r):
 		return
 	Folio.band(self,Rect2(0,0,1296,75))
 	Folio.leaf(self,Vector2(14,51),.61,Folio.SILVER)
-	word(89,49,"ПК-01",28,BG)
-	word(210,47,"Модификация карабина",22,BG)
+	word(89,49,"КТ-01" if sword_mode else "ПК-01",28,BG)
+	word(210,47,"Модификация катаны" if sword_mode else "Модификация карабина",22,BG)
 	word(650,47,"№ %04d      ·      Прочность %d %%"%[r.id,r.hp],16,BG)
 	button("reset",952,20,136,"R   Сброс вида",0,40)
 	button("back",1100,20,164,"Esc   К стенду",2,40)
@@ -947,7 +959,8 @@ func draw_mods(r):
 		draw_arc(area.get_center(),radius,0,TAU,128,Color("8f77595a"),1,true)
 	draw_texture_rect(studio.get_texture(),area,false)
 	var index:=0
-	for s in SLOTS:
+	var slots=Blade.SLOTS if sword_mode else SLOTS
+	for s in slots:
 		var pos:Vector2=CARDS[index]
 		var rect=Rect2(pos,Vector2(240,70))
 		var active:bool=s==socket
@@ -963,12 +976,12 @@ func draw_mods(r):
 		tile(rect,Color("e0c6a9") if active else BG,col if active or rect.has_point(mouse) else LINE)
 		zones.append([rect,s])
 		icon(t.k,pos+Vector2(36,35),72)
-		word(pos.x+72,pos.y+24,SLOTS[s].to_upper(),13,col)
+		word(pos.x+72,pos.y+24,slots[s].to_upper(),13,col)
 		word(pos.x+72,pos.y+50,w.items[t.k].title,15,FG,165)
 		tile(Rect2(pos.x+1,pos.y+66,238*t.hp/100.0,3),MINT if t.hp>=50 else BAD)
 		index+=1
 	tile(Rect2(952,90,312,500),Color("e7dac8"),LINE)
-	word(972,124,SLOTS[socket],22,HONEY)
+	word(972,124,slots[socket],22,HONEY)
 	word(972,153,"УСТАНОВЛЕНО",13,PATINA)
 	var parts=compatible()
 	offset_mod=clampi(offset_mod,0,maxi(0,parts.size()-3))
@@ -996,16 +1009,22 @@ func draw_mods(r):
 	var base=metrics(r)
 	var alt=metrics(draft)
 	var labels=["Масса, кг","Магазин, шт.","Болт, м/с","Пар на выстрел","Перезарядка, с","Интервал, с","Извлечение, с","Отдача, %"]
+	var limits=[9.,12.,80.,15.,4.,1.2,.6,160.]
+	if sword_mode:
+		labels=["Масса, кг","Удар","Усиление","Пар за удар","Интервал, с","Возврат, с","Извлечение, с","Дальность, м"]
+		limits=[5.,35.,60.,12.,.7,1.3,.6,3.]
+		base=blade_metrics(r)
+		alt=blade_metrics(draft)
 	for i in 8:
 		var x:int=32+(i%4)*312
 		var y:int=613+(i/4)*66
 		var delta:float=alt[i]-base[i]
-		var col:Color=PATINA if is_zero_approx(delta) else (MINT if (delta>0)==(i in [1,2]) else BAD)
+		var col:Color=PATINA if is_zero_approx(delta) else (MINT if (delta>0)==(i in [1,2] or (sword_mode and i==7)) else BAD)
 		word(x,y+21,labels[i],16,PATINA)
-		var fmt:String="%.2f" if i in [0,4,5,6] else "%d"
+		var fmt:String="%.2f" if i in [0,4,5,6] or (sword_mode and i==7) else "%d"
 		word(x,y+21,(fmt%base[i]+" → " if not is_zero_approx(delta) else "")+fmt%alt[i],16,col,284,HORIZONTAL_ALIGNMENT_RIGHT)
 		tile(Rect2(x,y+35,284,4),LINE)
-		tile(Rect2(x,y+35,284*minf(1,alt[i]/[9.,12.,80.,15.,4.,1.2,.6,160.][i]),4),col)
+		tile(Rect2(x,y+35,284*minf(1,alt[i]/limits[i]),4),col)
 	var foot="ЛКМ   Вращать модель       /       Колесо   Масштаб       /       ПКМ   Отменить примерку"
 	if game.hud.expiry>Time.get_ticks_msec()*.001: foot=game.hud.note
 	word(32,775,foot,16,HONEY if candidate else PATINA)
@@ -1163,21 +1182,21 @@ func equipment_page():
 		word(x+59,y+24,w.Vest.SLOTS[slots[i]],16,FG)
 		word(x+59,y+46,("%.0f / 160"%t.charge if t and t.k=="r160" else ("%d %%"%t.hp if t else "—")),14,PATINA)
 		draw_line(Vector2(x,y+55),Vector2(x+174,y+55),LINE)
-	for i in 2:
-		var k=["carbine","hammer"][i]
+	for i in 3:
+		var k=["carbine","hammer","katana"][i]
 		var gun=game.g.battle.equipped(game.g,id,k)
 		var x=24 if i==0 else 379
-		var rect=Rect2(x,585,343 if i==0 else 252,106)
+		var rect=Rect2(x,585+(53 if i==2 else 0),343 if i==0 else 252,106 if i==0 else 52)
 		Folio.band(self,rect)
-		word(x+15,621,"ПК-01" if i==0 else "ПМ-01",19,BG)
-		Folio.leaf(self,Vector2(x+17,659),.51,Folio.SILVER)
+		word(x+15,rect.position.y+34,["ПК-01","ПМ-01","КТ-01"][i],18,BG)
+		if i==0: Folio.leaf(self,Vector2(x+17,659),.51,Folio.SILVER)
 		if gun:
 			zones.append([rect,"gear:"+k])
 			if i==0 and rifle_card:
 				draw_texture_rect(rifle_card.get_texture(),Rect2(x+79,592,258,89),false,Color(1.05,1.04,1.02))
-			else: icon(k,Vector2(x+165,636),117)
+			else: icon(k,Vector2(x+165,rect.position.y+25),61 if i==1 else 112)
 			if rect.has_point(mouse): draw_rect(rect,Folio.SILVER,false,2)
-		else: word(x+95,646,"Свободно",18,Folio.SILVER)
+		else: word(x+95,rect.position.y+34,"Свободно",18,Folio.SILVER)
 	if health_page:
 		word(706,129,"Состояние экипировки",29)
 		var i=0
@@ -1200,7 +1219,7 @@ func equipment_page():
 			word(SIDE_R,609,w.items[r.k].title,21)
 			word(1070,609,"%.2f кг"%w.unit_mass(r),16,PATINA,181,HORIZONTAL_ALIGNMENT_RIGHT)
 			button("view",SIDE_R,634,234,"Осмотреть",1)
-			if r.k in ["hammer","carbine","vest"]:
+			if r.k in ["hammer","carbine","vest","katana"]:
 				var on=w.data.equipped.get(id,{}).get(r.k)==r.id
 				button("mount",970,634,290,"Снять" if on else "Экипировать",2)
 			else: button("book",970,634,290,"К рецепту",2)

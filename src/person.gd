@@ -254,6 +254,13 @@ func sync_equipment(id,cab,w):
 		if not row:
 			continue
 		var hammer:bool=kind=="hammer"
+		if kind=="katana":
+			var sword=cab.factory.item(sockets["Belt_L"],kind,Vector3(-.064,.065,-.14),1.01,installed,row)
+			sword.rotation=Vector3(0,-PI/2,-.44)
+			sword.set_meta("mods",w.Rifle.signature(row))
+			sword.set_meta("installed",installed)
+			equipment[kind]=sword
+			continue
 		var mount=sockets["Belt_R" if hammer else "Back"]
 		var part=cab.factory.item(mount,kind,Vector3(0.032,-0.086,0.127) if hammer else Vector3(0,0.018,.246 if v else .046),1.04 if hammer else 1.53,installed,row)
 		part.set_meta("mods",w.Rifle.signature(row))

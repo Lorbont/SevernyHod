@@ -17,7 +17,7 @@ func clear_hand(b):
 func kit(w,id):
 	var bag=w.bag(id)
 	w.data.equipped[id]={}
-	for k in w.TOOLS:
+	for k in ["hammer","carbine"]:
 		var r=w.make(k)
 		for part in w.recipes[k].needs:
 			var piece=w.make(part)
@@ -27,7 +27,7 @@ func kit(w,id):
 			w.data.equipped[id][k]=r.id
 	w.fill_bin(bag,"bolt",12)
 	for k in Rifle.OPTIONS:
-		w.fill_bin(bag,k,1)
+		if Rifle.slot(k) in Rifle.FIT: w.fill_bin(bag,k,1)
 	var spare=w.make("pc80")
 	spare.charge=w.cfg.reservoirs.pc80
 	w.insert(w.data.bins[bag],spare,w.cfg.bag)
@@ -59,6 +59,7 @@ func equipped(g,id,k):
 	var uid=w.data.equipped.get(id,{}).get(k,-1)
 	return w.by_id(w.data.bins.get(w.bag(id),[]),uid)
 
+const Blade=preload("res://src/katana.gd")
 const Rifle=preload("res://src/rifle.gd")
 func part(r,k):
 	for piece in r.parts:
@@ -119,14 +120,14 @@ func command(g,id,op,serial):
 		b.hand=op
 		b.uid=chosen.id
 		b.aim=false
-		begin(g,b,"draw",0.27 if Rifle.has(chosen,"butt_short") else 0.41)
+		begin(g,b,"draw",Blade.stats(chosen).draw if op=="katana" else (0.27 if Rifle.has(chosen,"butt_short") else 0.41))
 		noise(g,id,"click")
 		return true
 	var r=equipped(g,id,b.hand)
 	if not r or r.id!=b.uid:
 		clear_hand(b)
 		return false
-	var hammer:bool=r.k=="hammer"
+	var hammer:bool=r.k!="carbine"
 	var bag=w.data.bins[w.bag(id)]
 	match op:
 		"aim":
@@ -157,6 +158,7 @@ func command(g,id,op,serial):
 				return fail(g,id,"Для атаки спуститесь с трапа на землю")
 			if r.hp<=0:
 				return fail(g,id,"Требуется ремонт в оружейной мастерской")
+			if r.k=="katana": return sword_action(g,id,p,r,op)
 			if not hammer:
 				return op=="attack" and shoot(g,id,p,r)
 			var grip=part(r,"grip")
@@ -280,7 +282,7 @@ func hit(g,id,e,damage):
 func strike(g,id,p,r,boost):
 	var c=g.stock.cfg.combat
 	var from:Vector3=p.pos+Vector3.UP*1.16
-	var best:float=c.reach
+	var best:float=Blade.stats(r).reach if r.k=="katana" else c.reach
 	var victim=null
 	for enemy in g.enemies:
 		if enemy.get("life",1)<=0: continue
@@ -290,9 +292,10 @@ func strike(g,id,p,r,boost):
 			victim=enemy
 	if victim:
 		var damage:int=int(c.heavy if boost else c.hammer)
-		if boost: damage-=roundi(maxf(0,55-part(r,"drive").hp)*0.2)
+		if r.k=="katana": damage=Blade.stats(r).power if boost else Blade.stats(r).cut
+		elif boost: damage-=roundi(maxf(0,55-part(r,"drive").hp)*0.2)
 		hit(g,id,victim,damage)
-	if not boost: wear(g.stock,r,"head")
+	if not boost: wear(g.stock,r,"edge" if r.k=="katana" else "head")
 
 func projectiles(g,dt):
 	var w=g.stock
@@ -392,3 +395,30 @@ func tick(g,dt):
 	if g.stock.data.deployed:
 		projectiles(g,dt)
 		enemies(g,dt)
+
+func sword_action(g,id,p,r,op):
+	var b=p.fight
+	var stats=Blade.stats(r)
+	if op=="release":
+		b.action=""
+		if g.time-b.since<g.stock.cfg.combat.prepare-.0001: return fail(g,id,"Удерживайте ПКМ 0,8 с")
+	for k in Blade.SLOTS:
+		var piece=part(r,k)
+		if not piece or (piece.hp<=0 and (k!="booster" or op!="attack")):
+			return fail(g,id,"Проверьте модуль КТ-01 · "+Blade.SLOTS[k])
+	if op=="attack":
+		b.swing=1-b.swing
+		begin(g,b,"sweep" if b.swing else "chop",stats.cycle)
+		noise(g,id,"swing")
+		return true
+	var t=Vest.source(g,id,r,stats.cost)
+	if not t: return fail(g,id,"Нет пара для КТ-01")
+	if op=="wind":
+		begin(g,b,"wind",8.0)
+		noise(g,id,"prime")
+		return true
+	t.charge-=stats.cost
+	wear(g.stock,r,"booster")
+	begin(g,b,"smash",stats.reset)
+	noise(g,id,"burst")
+	return true

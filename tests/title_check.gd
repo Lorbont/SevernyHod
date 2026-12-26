@@ -25,7 +25,7 @@ func run(menu):
 	await tree.scene_changed
 	var game=tree.current_scene
 	await tree.create_timer(0.35).timeout
-	if not game.journal or game.g.players[1].fight.hand!="" or game.g.stock.data.equipped.get(1,{}).size()!=3 or game.focus!="ramp":
+	if not game.journal or game.g.players[1].fight.hand!="" or game.g.stock.data.equipped.get(1,{}).size()!=4 or game.focus!="ramp":
 		printerr("FAIL start with equipment")
 		tree.quit(1)
 		return

@@ -1,7 +1,7 @@
 extends RefCounted
 
 const MODEL=preload("res://src/pk.scn")
-const OPTIONS={"barrel_long":"barrel","feed_large":"feed","adjuster_eco":"adjuster","foreend_light":"foreend","butt_short":"butt"}
+const OPTIONS={"edge_long":"edge","booster_eco":"booster","tsuba_light":"tsuba","wrap_thick":"wrap","pommel_heavy":"pommel","barrel_long":"barrel","feed_large":"feed","adjuster_eco":"adjuster","foreend_light":"foreend","butt_short":"butt"}
 # Centre and dimensions in weapon space, muzzle along +X.
 const FIT={
  "barrel":[Vector3(.247,.032,0),Vector3(.155,.036,.018)],

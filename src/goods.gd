@@ -34,12 +34,19 @@ func gear(root,at,r):
 
 
 const Vest=preload("res://src/vest.gd")
+const Blade=preload("res://src/katana.gd")
 const Rifle=preload("res://src/rifle.gd")
 func item(parent,k,at := Vector3.ZERO,factor := 1.0,installed := true,row=null):
 	var node = group(parent,at,k)
 	node.scale = Vector3.ONE*factor
 	if k=="vest" or (k!="r160" and Vest.slot(k) in Vest.SLOTS):
 		Vest.draw(self,node,row if row else {"parts":[] if k=="vest" else [{"k":k,"hp":100}]},"" if k=="vest" else k)
+		return node
+	if k=="katana" or Rifle.slot(k) in Blade.SLOTS:
+		var kt=Blade.build(node,k,row)
+		if k=="katana" and factor==1.0:
+			kt.position.x=-.19
+			kt.scale=Vector3.ONE*.55
 		return node
 	if k=="carbine" or Rifle.slot(k) in Rifle.FIT:
 		Rifle.build(node,k,row)

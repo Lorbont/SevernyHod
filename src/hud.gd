@@ -397,15 +397,15 @@ func combat(p,g,mid):
 		return
 	if b.hand=="":
 		if p.pos.x>5.85:
-			badge(28,204,307,"1   Молот        2   Карабин")
+			badge(28,204,307,"1 Молот    2 Карабин    3 Катана")
 		return
 	var r=g.battle.equipped(g,game.local_id,b.hand)
 	if not r: return
 	var t=g.stock.cartridge(r)
 	var steam:float=t.charge if t else 0
-	var hammer:bool=b.hand=="hammer"
+	var hammer:bool=b.hand!="carbine"
 	panel(Rect2(x,y,361,140))
-	text_at(Vector2(x+17,y+27),"ПМ-01   /   МОЛОТ" if hammer else "ПК-01   /   КАРАБИН",18,GOLD)
+	text_at(Vector2(x+17,y+27),"КТ-01   /   КАТАНА" if b.hand=="katana" else ("ПМ-01   /   МОЛОТ" if hammer else "ПК-01   /   КАРАБИН"),18,GOLD)
 	text_at(Vector2(x+232,y+27),"Ресурс  %d %%"%r.hp,15,CREAM)
 	text_at(Vector2(x+17,y+55),"ПК-80   %d / 80"%steam if t else "Нет ПК-80",16,CREAM)
 	draw_rect(Rect2(x+17,y+65,143,5),Color("756354"))
@@ -419,7 +419,7 @@ func combat(p,g,mid):
 			draw_rect(Rect2(x+187+j*step,y+65,step-4,5),GOLD if j<n else Color("756354"))
 	else:
 		var cool:float=r.get("cool",0.0)-g.time
-		text_at(Vector2(x+187,y+54),"Остывает  %.1f с"%cool if cool>0 else "Усиление   12 ед.",16,RED if cool>0 else CREAM)
+		text_at(Vector2(x+187,y+54),"Остывает  %.1f с"%cool if cool>0 else "Усиление   %d ед."%(g.battle.Blade.stats(r).cost if b.hand=="katana" else 12),16,RED if cool>0 else CREAM)
 	text_at(Vector2(x+17,y+96),"ЛКМ  Удар     ПКМ  Подготовка" if hammer else "ЛКМ  Огонь   ПКМ  Прицел   R  Болты",15,CREAM)
 	text_at(Vector2(x+17,y+121),"X  Картридж      F  Осмотр      Q  Убрать",15,MUTE)
 	var states={"wind":"Набор давления","reload":"Перезарядка","exchange":"Замена ПК-80","check":"Проверка","smash":"Возврат поршня"}

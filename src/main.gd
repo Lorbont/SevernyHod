@@ -92,6 +92,7 @@ func _ready():
 		if options.get("starter",false) and journal.enabled and journal.status=="":
 			g.battle.kit(g.stock,1)
 			g.stock.Vest.kit(g.stock,1)
+			g.battle.Blade.kit(g.stock,1)
 			g.players[1].pos=Vector3(0.55,0,22.58)
 			yaw=-PI/2
 			pitch=-0.42
@@ -613,8 +614,8 @@ func _input(e):
 		if e.physical_keycode==KEY_H:
 			fight("link")
 			return
-		if e.physical_keycode in [KEY_1,KEY_2] and focus!="whistle":
-			fight("hammer" if e.physical_keycode==KEY_1 else "carbine")
+		if e.physical_keycode in [KEY_1,KEY_2,KEY_3] and focus!="whistle":
+			fight("hammer" if e.physical_keycode==KEY_1 else ("katana" if e.physical_keycode==KEY_3 else "carbine"))
 			return
 		if hand!="":
 			match e.physical_keycode:
@@ -627,7 +628,7 @@ func _input(e):
 		if hand!="":
 			if e.button_index==MOUSE_BUTTON_LEFT and e.pressed: fight("attack")
 			if e.button_index==MOUSE_BUTTON_RIGHT:
-				if hand=="hammer":
+				if hand in ["hammer","katana"]:
 					fight("wind" if e.pressed else "release")
 				else:
 					fight("aim" if e.pressed else "lower")
