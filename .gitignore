@@ -1,0 +1,18 @@
+.godot/
+.check/
+dist/
+*.log
+*.tmp
+export_credentials.cfg
+
+# Local development
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.sav
+*.blend1
+.vscode/
+.idea/
+references/SevernyHod-Concepts-01.zip

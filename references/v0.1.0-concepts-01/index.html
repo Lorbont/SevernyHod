@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Северный ход · Визуальные референсы</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111b20;color:#ede8dc;font:16px/1.5 "Segoe UI",sans-serif}
+main{width:min(1480px,94vw);margin:0 auto;padding:20px 0}
+header,section,.foot{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{margin-bottom:16px;border-bottom:1px solid #3b474a;padding-bottom:13px;font-size:13px;letter-spacing:1px;color:#a8bbb8}
+b{font-size:14px;color:#e8bc78;letter-spacing:2px}
+figure{margin:0;background:#0a1013;position:relative}
+figure img{display:block;width:100%;height:clamp(300px,60vh,950px);object-fit:contain}
+a{color:#f3c27b;text-underline-offset:4px}h1{font-size:clamp(22px,2.4vw,32px);line-height:1.15;margin:0 0 6px}
+p{margin:0;color:#c5d0cf;font-size:15px;max-width:950px}section{margin:18px 0}
+#count{white-space:nowrap;color:#e8bc78;font-size:17px;font-variant-numeric:tabular-nums}
+nav{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}
+button{color:#c6d1d1;font:inherit;font-size:14px;background:#1a292f;border:2px solid transparent;cursor:pointer;padding:0}
+button:hover,button:focus-visible{border-color:#90b4b1}
+button[aria-pressed=true]{border-color:#e8bc78;color:#f4ce91}
+button img{display:block;width:100%;aspect-ratio:2.45;object-fit:cover}
+button span{display:block;padding:5px 2px}
+.foot{margin-top:16px;flex-wrap:wrap;font-size:13px;color:#99acab}
+#compare{padding:7px 12px;position:absolute;bottom:10px;right:10px}
+@media(max-width:800px){nav{grid-template-columns:repeat(4,1fr);gap:6px}header{font-size:11px}figure img{height:auto;max-height:60vh}button{font-size:12px}#compare{position:static;width:100%}section{align-items:flex-start}}
+</style>
+<main>
+<header><b>СЕВЕРНЫЙ ХОД</b><span>КОНЦЕПТЫ 01 · НА ОСНОВЕ v0.1.0</span></header>
+<figure><a id="open" href="01-player.png" target="_blank" rel="noopener"><img id="image" alt="Базовая модель" src="01-player.png"></a><button type="button" id="compare" hidden>Сравнить с v0.1.0</button></figure>
+<section aria-live="polite"><div><h1 id="title">Базовая модель</h1><p id="note"></p></div><div id="count">01 / 07</div></section>
+<nav aria-label="Референсы">
+<button data-title="Базовая модель" data-note="Четыре ракурса одной модели. Фуражка, шейный платок и кожаные подтяжки сохраняют узнаваемый силуэт со спины." data-id="01-player" aria-pressed="true"><img src="01-player.png" alt=""><span>Игрок</span></button>
+<button data-title="ЭЖ-01 и ГЭ-01" data-note="Слева жилет со съёмной пластиной. Дальше показаны открытый экзокаркас, крепление резервуара на спине и поза при переноске груза." data-id="02-equipment" aria-pressed="false"><img src="02-equipment.png" alt=""><span>Экипировка</span></button>
+<button data-title="ПМ-01 и ПК-01" data-note="Молот и карабин используют общий картридж ПК-80. В нижнем ряду отдельно показаны картридж, резервуар Р-160 и стальные болты Б-01." data-id="03-steam-kit" aria-pressed="false"><img src="03-steam-kit.png" alt=""><span>Оружие</span></button>
+<button data-title="Производство" data-note="Печь, кузница, токарный станок и столярный верстак. Внизу расположены швейная и оружейная мастерские, станция заправки и грузовой ящик." data-id="04-stations" aria-pressed="false"><img src="04-stations.png" alt=""><span>Станции</span></button>
+<button data-title="Вагон-мастерская" data-note="Продольный проход оставлен для переноски ящиков. Станки стоят вдоль бортов, а медная труба под потолком подводит пар к заправке." data-id="05-workshop" aria-pressed="false"><img src="05-workshop.png" alt=""><span>Вагон</span></button>
+<button data-title="Сбор материалов" data-note="Два участника экспедиции у остановившегося поезда. Видны жилеты, подсумки и масштаб оружия в руках персонажей." data-id="06-expedition" aria-pressed="false"><img src="06-expedition.png" alt=""><span>Вылазка</span></button>
+<button data-title="За регулятором" data-note="Новая модель с камеры от третьего лица. Для сравнения с v0.1.0 сохранена знакомая компоновка рычагов. Шкалы приборов на концепте условные." data-id="07-cab" aria-pressed="false"><img src="07-cab.png" alt=""><span>Кабина</span></button>
+</nav>
+<div class="foot"><span>← → &nbsp; Листать · Нажмите на изображение, чтобы открыть оригинал</span><a href="prompts.txt">Запросы для ImageGen</a></div>
+</main>
+<script>
+const byId=id=>document.getElementById(id)
+const items=Array.from(document.querySelectorAll('nav button'))
+let current=0
+function show(i,original=false){
+current=(i+items.length)%items.length
+items.forEach((b,j)=>b.setAttribute('aria-pressed',j===current))
+const d=items[current].dataset
+const url=original?'inputs/start.png':d.id+'.png'
+byId('compare').hidden=current!==6
+byId('compare').textContent=original?'Вернуть концепт':'Сравнить с v0.1.0'
+byId('compare').onclick=()=>show(current,!original)
+byId('open').href=url
+byId('image').src=url
+byId('image').alt=byId('title').textContent=original?'Кабина в сборке v0.1.0':d.title
+byId('note').textContent=original?'Исходный снимок из игры с базовой моделью и интерфейсом.':d.note
+byId('count').textContent='0'+(current+1)+' / 07'
+}
+items.forEach((b,i)=>b.onclick=()=>show(i))
+document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(current+(e.key==='ArrowLeft'?-1:1))}})
+show(0)
+</script>
+</html>
