@@ -79,6 +79,7 @@ Invoke-GodotBuildStep 'license' $Godot @('--headless','--path','.','--script','r
 Invoke-GodotBuildStep 'export' $Godot @('--headless','--path','.','--export-release','"Windows x64"',('"' + $exe + '"'))
 if (!(Test-Path -LiteralPath $exe)) { throw 'Godot did not generate the executable.' }
 Invoke-GodotBuildStep 'smoke' $exe @('--headless','--quit-after','12')
+Copy-Item -LiteralPath (Join-Path $source 'src/nature/EZ-Tree-LICENSE.txt'),(Join-Path $source 'src/nature/Sources.txt') -Destination $win
 $guide = [IO.File]::ReadAllText((Join-Path $source 'tools\Play.txt')).Replace('{VERSION}',$Version)
 [IO.File]::WriteAllText((Join-Path $win 'Play.txt'),$guide,[Text.Encoding]::UTF8)
 Compress-Archive -Path "$win\*" -DestinationPath "$release\$base-Windows-x64.zip" -CompressionLevel Optimal

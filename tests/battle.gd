@@ -12,7 +12,68 @@ func advance(seconds):
 	for i in roundi(seconds*60.0):
 		g.step(1.0/60)
 
+func terrain_checks():
+	var sim=preload("res://src/crew.gd").new()
+	sim.join(1)
+	var stock=sim.stock
+	stock.data.world_seed=72913
+	var map=stock.field.terrain
+	var left=map.mesh(72913,Vector2i(-2,1)).surface_get_arrays(0)
+	var right=map.mesh(72913,Vector2i(-1,1)).surface_get_arrays(0)
+	for row in 33:
+		var i=row*33
+		expect(is_equal_approx(left[Mesh.ARRAY_VERTEX][i+32].y,right[Mesh.ARRAY_VERTEX][i].y),"terrain seam")
+		expect(left[Mesh.ARRAY_NORMAL][i+32].is_equal_approx(right[Mesh.ARRAY_NORMAL][i]),"normal seam")
+		# Borders use the same material weights, even west of the railway.
+		expect(left[Mesh.ARRAY_COLOR][i+32].is_equal_approx(right[Mesh.ARRAY_COLOR][i]),"climate seam")
+	var climate=map.climate
+	var found={}
+	var rails={}
+	for n in range(0,200000,100):
+		var v=climate.sample(0,n)
+		found[climate.biome(v)]=true
+		rails[climate.rail(v)]=true
+	expect(found.size()==climate.NAMES.size(),"all biomes along route")
+	expect(rails.size()==4,"all track conditions")
+	var original=climate.sample(-1234,2567)
+	climate.setup(912)
+	expect(not original.is_equal_approx(climate.sample(-1234,2567)),"different climates")
+	climate.setup(72913)
+	expect(original.is_equal_approx(climate.sample(-1234,2567)),"repeatable climate")
+	expect(is_equal_approx(map.height(72913,52,40),-1.86),"flat platform")
+	expect(is_equal_approx(map.height(72913,-7,1234),-1.86),"track clearance")
+	var actor=sim.players[1]
+	var fight=sim.battle
+	fight.kit(stock,1)
+	expect(fight.command(sim,1,"carbine",1),"draw aboard")
+	for i in 33: sim.step(1./60)
+	expect(fight.command(sim,1,"reload",2),"load aboard")
+	for i in 160: sim.step(1./60)
+	actor.yaw=-PI/2
+	var hill=Vector3(-145,0,-205)
+	for x in range(-400,-100,5):
+		hill.x=x
+		hill.y=map.at(sim,hill)
+		if hill.y>4: break
+	expect(hill.y>4 and stock.field.offboard(hill),"high western ground")
+	var serial=3
+	for pos in [actor.pos,Vector3(4,-.94,23.65),hill]:
+		actor.pos=pos
+		if serial==4:
+			stock.data.deployed=true
+			sim.loco.s.parked=true
+			stock.data.changed=sim.time-2.
+		expect(fight.command(sim,1,"attack",serial),"attack at "+str(pos))
+		serial+=1
+		for i in 65: sim.step(1./60)
+		expect(fight.shots.is_empty(),"projectile completed")
+	var drop=stock.drop_position(sim,1,.18)
+	expect(absf(drop.y-map.at(sim,drop)-.18)<.001,"drop on slope")
+	var step=sim.constrain(hill,hill+Vector3.RIGHT)
+	expect(is_equal_approx(step.y,map.at(sim,step)),"walk across slope")
+
 func _initialize():
+	terrain_checks()
 	g.join(1)
 	p=g.players[1]
 	b=p.fight
@@ -22,7 +83,7 @@ func _initialize():
 	var hammer=combat.equipped(g,1,"hammer")
 	expect(press("carbine"),"draw")
 	advance(0.5)
-	expect(not press("attack"),"no fire aboard")
+	expect(not press("attack"),"empty magazine aboard")
 	expect(press("holster"),"stow")
 	advance(0.5)
 	approach(1,"ramp")

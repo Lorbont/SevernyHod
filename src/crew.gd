@@ -89,7 +89,7 @@ func rebuild():
 	points.bucket = bucket.pos
 	for k in stock.data.sites:
 		var at: Vector3 = stock.data.sites[k].pos
-		if (at.x>2.08 or at.z <= CAR_START + loco.s.cars.size() * CAR_LEN) and k not in stock.data.carried.values():
+		if (at.y< -0.5 or absf(at.x)>2.08 or at.z <= CAR_START + loco.s.cars.size() * CAR_LEN) and k not in stock.data.carried.values():
 			points[k] = at
 	seen_revision = stock.data.revision
 
@@ -104,8 +104,10 @@ func hear(pos: Vector3, _range: float, radius: float):
 func environment(dt: float):
 	var s = loco.s
 	var d := fposmod(s.position, 1800.0)
-	s.rail = "dry" if d < 240 or d > 1440 else ("wet" if d < 660 else ("snow" if d < 1050 else "dirty"))
-	s.grade = 0.0 if d < 220 else 9.0 * sin((d - 220) * TAU / 1580)
+	var climate=stock.field.terrain.climate
+	climate.setup(stock.data.world_seed)
+	s.rail=climate.rail(climate.sample(0,s.position+23.65))
+	s.grade = preload("res://src/route.gd").grade(s.position)
 	s.tunnel = d > 1220 and d < 1440
 	var zone := floori(s.position / 260)
 	for i in range(zone - 3, zone + 5):
@@ -204,6 +206,7 @@ func drop(id: int):
 	bucket.pos = (
 		constrain(pos, pos + Vector3(0, 0, -0.56).rotated(Vector3.UP, players[id].yaw)) + Vector3.UP * 0.32
 	)
+	bucket.pos.y=maxf(bucket.pos.y,stock.field.terrain.WATER+.26)
 	points.bucket = bucket.pos
 	bucket.owner = 0
 	bucket.placed_at = time
@@ -323,7 +326,7 @@ func release(id: int, seq: int = -1):
 
 
 func constrain(old: Vector3, pos: Vector3) -> Vector3:
-	if stock.data.deployed and stock.field.fraction(self)>=1 and (old.x>2.08 or (pos.x>2.08 and absf(old.z-23.65)<=0.72)):
+	if stock.data.deployed and stock.field.fraction(self)>=1 and (stock.field.offboard(old) or (pos.x>2.08 and absf(old.z-23.65)<=0.72)):
 		return stock.field.outside(self,old,pos)
 	pos.y=0.0
 	pos.z = clampf(pos.z, -0.43, CAR_START + loco.s.cars.size() * CAR_LEN - 0.3)
@@ -380,6 +383,7 @@ func tick_player(id: int, dt: float):
 	if p.fight.life<=0: d=Vector3.ZERO
 	elif p.fight.aim: d*=0.56
 	var moving: float = dt * minf(stock.speed(id), 2.15 if bucket.owner == id else 3.1)
+	if stock.field.offboard(p.pos): moving*=stock.field.terrain.pace(self,p.pos)
 	var vest=stock.Vest.worn(stock,id)
 	var stamina:float=p.fight.get("stamina",100.0)
 	if vest and d.length_squared()>.01:
@@ -390,6 +394,11 @@ func tick_player(id: int, dt: float):
 		stamina=minf(100,stamina+dt*12)
 	p.fight.stamina=stamina
 	var next := constrain(p.pos, p.pos + d * moving)
+	if absf(p.pos.x)>8. and d.length_squared()>.001:
+		# Keep walking speed measured along the slope.
+		var length:float=p.pos.distance_to(next)
+		if length>moving and length<2.*moving:
+			next=constrain(p.pos,p.pos+d*moving*moving/length)
 	p.walk += p.pos.distance_to(next) * 5.1
 	p.pos = next
 	var k: String = p.use
@@ -449,6 +458,7 @@ func step(dt: float):
 		environment(dt)
 	for id in players:
 		tick_player(id, dt)
+	if stock.data.deployed: stock.field.stream(self)
 	battle.tick(self,dt)
 	loco.step(dt)
 

@@ -26,15 +26,69 @@ func find_item(k):
 	return null
 
 
+func water_checks():
+	var sim=Crew.new()
+	sim.join(1)
+	var stock=sim.stock
+	var map=stock.field.terrain
+	var seed_id=72913
+	stock.data.world_seed=seed_id
+	var actor=sim.players[1]
+	stock.data.deployed=true
+	stock.data.changed=-10.
+	sim.loco.s.parked=true
+	for i in range(-2,3):
+		for x in [-280.,-220.,100.,256.]:
+			var north=map.channel(seed_id,x,i)
+			expect(map.height(seed_id,x,north)<map.WATER,"continuous channel")
+			expect(map.height(seed_id,6.,north)>map.WATER,"dry track")
+	var left=map.grid(seed_id,Vector2i(-3,0))
+	var right=map.grid(seed_id,Vector2i(-2,0))
+	for row in map.STRIDE:
+		expect(left[row*map.STRIDE+33]==right[row*map.STRIDE+1],"water seam")
+	var shallow=Vector3(-220,0,23.65-map.channel(seed_id,-220.,0))
+	var deep=Vector3(-144,0,23.65-map.channel(seed_id,-144.,0))
+	expect(map.depth(sim,shallow)>.2 and map.depth(sim,shallow)<.6,"ford depth")
+	expect(map.depth(sim,deep)>1. and map.depth(sim,deep)<1.3,"wading depth")
+	expect(map.pace(sim,deep)<map.pace(sim,shallow) and map.pace(sim,shallow)<1.,"water drag")
+	actor.pos=deep
+	actor.pos.y=map.at(sim,deep)
+	sim.walk(1,Vector2.RIGHT,0,0)
+	sim.tick_player(1,.1)
+	expect(actor.pos.x>deep.x and actor.pos.x-deep.x<.18,"movement in water")
+	stock.fill_bin("bag1","iron",1)
+	var number=stock.data.bins.bag1[0].id
+	expect(stock.command(sim,1,1,"drop","",number,"",1),"drop while wading")
+	var key="loose"+str(number)
+	expect(stock.data.sites.has(key) and stock.data.sites[key].pos.y>=map.WATER,"floating loot")
+	expect(stock.command(sim,1,2,"fetch",key,number,"",1),"retrieve floating loot")
+	expect(map.height(seed_id,310,-150)<map.WATER,"lake basin")
+	actor.pos=shallow+Vector3.BACK*24
+	actor.pos.y=map.at(sim,actor.pos)
+	var max_depth=0.
+	for i in 400:
+		sim.walk(1,Vector2.UP,0,0)
+		sim.tick_player(1,.05)
+		max_depth=maxf(max_depth,map.depth(sim,actor.pos))
+	expect(max_depth>.35 and actor.pos.z<shallow.z-20 and map.depth(sim,actor.pos)==0.,"cross river on foot")
+	var swamp=map.height(seed_id,160,221838)
+	expect(swamp<map.WATER and swamp>map.WATER-1.3,"marsh pool")
+
 func _initialize():
+	water_checks()
 	g.join(1)
 	g.join(3)
 	approach(1,"ramp")
 	g.loco.s.speed=1
 	expect(not act(1,"deploy","ramp"),"no moving exit")
 	g.loco.s.speed=0
+	g.loco.s.position=1330
+	expect(not act(1,"deploy","ramp"),"tunnel")
 	g.loco.s.position=139
-	expect(not act(1,"deploy","ramp"),"out of range")
+	expect(act(1,"deploy","ramp"),"open between stops")
+	advance(1.3)
+	expect(act(1,"stow","ramp"),"stow between stops")
+	advance(1.3)
 	g.loco.s.position=0
 	expect(act(1,"deploy","ramp"),"deploy")
 	expect(not act(1,"deploy","ramp"),"double open")
@@ -59,12 +113,33 @@ func _initialize():
 	expect(act(1,"fetch",cache,number,"",6),"take 6")
 	expect(act(1,"drop","",number,"",2),"drop on ground")
 	w.fill_bin("bag3","rubber",4)
+	var world_id=w.data.world_seed
+	var far_pos=Vector3(-615,-1.86,450)
+	var tile=w.field.Regions.cell(far_pos,0)
+	expect(tile==Vector2i(-5,-4),"negative coordinates")
+	var trees=w.field.Regions.trees(world_id,tile)
+	g.players[3].pos=far_pos
+	expect(w.field.Regions.wanted(g,1).has(tile),"remote player coverage")
+	var item=w.make("iron",2)
+	var remote_key="loose"+str(item.id)
+	w.spawn(item,far_pos)
+	w.field.stream(g,true)
+	expect(w.data.sites.has(remote_key),"active remote cargo")
+	approach(3,"ramp")
+	w.field.stream(g,true)
+	expect(not w.data.sites.has(remote_key) and w.field.archive.has(tile),"unload distant cargo")
 	var original_pos=p.pos
 	resume_world()
 	expect(g.players.size()==1 and g.players[1].pos==original_pos,"host position")
 	expect(not w.data.bins.has("bag3") and w.data.sites.keys().any(func(k):return k.begins_with("pack")),"guests drop")
 	expect(w.count(w.data.bins.bag1,"iron")==4,"restore bag")
 	expect(g.loco.s.parked and w.data.deployed,"park restored")
+	expect(world_id==w.data.world_seed and trees==w.field.Regions.trees(w.data.world_seed,tile),"seed restored")
+	g.players[1].pos=far_pos
+	w.field.stream(g,true)
+	expect(w.data.sites.has(remote_key) and w.data.sites[remote_key].pos.is_equal_approx(far_pos),"load distant cargo")
+	expect(w.nearby(g,1,remote_key),"access west of track")
+	expect(g.constrain(far_pos,far_pos+Vector3.LEFT).x<far_pos.x,"free movement west")
 	g.players[1].pos=Vector3(7,-1.86,23.65)
 	for i in 123:
 		g.walk(1,Vector2.LEFT,0,0)

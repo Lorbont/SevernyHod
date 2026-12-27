@@ -65,7 +65,7 @@ func _ready():
 	dedicated = "--server" in args
 	graphics = DisplayServer.get_name() != "headless" and not dedicated
 	test_mode = "--verify" in args
-	capture_mode = "--capture" in args or "--warehouse" in args or "--fieldtest" in args or "--battlecheck" in args
+	capture_mode = capture_mode or test_mode or "--titlecheck" in args or "--capture" in args or "--warehouse" in args or "--fieldtest" in args or "--battlecheck" in args
 	multiplayer.peer_connected.connect(peer_joined)
 	multiplayer.peer_disconnected.connect(peer_left)
 	multiplayer.connected_to_server.connect(on_connected)
@@ -75,7 +75,7 @@ func _ready():
 	g.loco.sound.connect(noise)
 	if not dedicated:
 		g.join(1)
-	var slot := "server" if dedicated else "host"
+	var slot := "server_regions" if dedicated else "host_regions"
 	slot=options.get("slot",slot)
 	var persist:bool = (graphics or dedicated) and not test_mode and not capture_mode and not "--nosave" in args and not options.has("join")
 	for arg in args:
@@ -591,6 +591,7 @@ func _input(e):
 		e is InputEventMouseButton
 		and e.button_index == MOUSE_BUTTON_LEFT
 		and e.pressed
+		and not capture_mode
 		and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
 	):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -667,7 +668,7 @@ func camera_pose(p, dt):
 	var eye: Vector3 = p.pos + Vector3.UP * 1.638
 	cam.rotation = Vector3(pitch, yaw, 0)
 	var pov:bool=first or zoom or held in Crew.ANALOG or p.fight.aim
-	if p.pos.x<=2.08 and p.pos.z > 3.78 and p.pos.z < 27.4 and absf(sin(yaw))>0.67:
+	if not g.stock.field.offboard(p.pos) and p.pos.z > 3.78 and p.pos.z < 27.4 and absf(sin(yaw))>0.67:
 		pov=true
 	var goal_fov := 46.0 if p.fight.aim else (51.0 if zoom else 72.0)
 	cam.fov = lerpf(cam.fov, goal_fov, 1 - exp(-dt * 12))
@@ -684,14 +685,14 @@ func camera_pose(p, dt):
 			cam.look_at(g.points.injector if held == "injector" else cab.aim(held), Vector3.UP)
 		return true
 	var boom: Vector3 = Vector3(0.54, 0.398, 1.59).rotated(Vector3.UP, yaw)
-	if p.pos.x>2.08:
+	if g.stock.field.offboard(p.pos):
 		boom=Vector3(0.49,0.42,2.42).rotated(Vector3.UP,yaw)
 		boom.y+=sin(-pitch)*1.32
 		if p.fight.hand=="carbine":
 			boom=cam.basis*Vector3(0.43,0.17,2.15)
 		cam.position=eye+boom
 		var stop=g.stock.data.stop
-		var post:=Vector3(9,-0.52,23.65+g.stock.field.offset(g.loco.s.position)-2.61*(1 if stop%2==0 else -1))
+		var post:=Vector3(9,-0.52,23.65+g.loco.s.position-g.stock.field.Regions.station(g.stock.data.world_seed,stop)-2.61*(1 if stop%2==0 else -1))
 		var screen_block=AABB(post-Vector3(0.18,1.42,1.38),Vector3(0.36,2.84,2.76))
 		var collision=screen_block.intersects_segment(eye,cam.position)
 		if collision!=null:
@@ -699,10 +700,10 @@ func camera_pose(p, dt):
 			if cam.position.distance_to(eye)<0.89:
 				cam.position=eye
 				return true
-		cam.position.y=maxf(cam.position.y,-1.62)
+		cam.position.y=maxf(cam.position.y,maxf(g.stock.field.terrain.WATER,g.stock.field.terrain.at(g,cam.position))+.24)
 		if p.fight.hand=="carbine":
 			cam.look_at(eye+Vector3.DOWN*0.053+g.battle.direction(p)*14.0)
-		if cam.position.x<2.11:
+		if absf(cam.position.x)<2.11 and cam.position.z> -10 and cam.position.z<4+g.loco.s.cars.size()*8:
 			cam.position=eye
 			return true
 		return false
@@ -767,7 +768,10 @@ func select_focus():
 	return best
 
 
+var route_view=preload("res://src/route_view.gd").new()
+
 func _process(dt):
+	route_view.restore()
 	if not cab or not connected or not g.players.has(local_id) or not config_ready:
 		return
 	var p = g.players[local_id]
@@ -792,5 +796,6 @@ func _process(dt):
 	if not graphics:
 		return
 	focus = select_focus()
+	route_view.project(self)
 	audio.update(dt)
 	hud.queue_redraw()

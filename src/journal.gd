@@ -1,7 +1,7 @@
 extends RefCounted
 ## Only the authority touches disk. Runtime peer ids never own a persistent bag.
 const Crew = preload("res://src/crew.gd")
-const VERSION = 1
+const VERSION = 2
 const FIELDS = ["s","history","last_reg","surge","slip_time","grip_time","wheel_excess",
 	"last_direction","neutral_passed","embers","last_fire","door_timer","whistle_program",
 	"previous_alerts","clock","previous_brake","brake_reserve"]
@@ -139,8 +139,6 @@ func restore(g) -> bool:
 		g.stock.field.archive=record.archive
 		g.battle.guards=record.get("guards",{})
 		g.battle.shots=record.get("shots",[])
-		if not record.has("guards") and g.stock.data.deployed:
-			g.battle.arrive(g)
 		g.time=record.time
 		g.bucket=record.bucket
 		g.enemies=record.enemies

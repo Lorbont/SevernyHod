@@ -170,7 +170,7 @@ func _draw():
 	text_at(Vector2(111, 58), "СЕВЕРНЫЙ ХОД", 22)
 	text_at(Vector2(112, 84), "ПАРОВОЗ  04     •     %03d КМ" % int(absf(s.position) / 1000), 14, GOLD)
 	var rail = {"dry": "Сухо", "wet": "Мокро", "snow": "Снег", "dirty": "Грязь"}[s.rail]
-	panel(Rect2(size.x - 276, 26, 248, 76))
+	panel(Rect2(size.x - 276, 26, 248, 104))
 	draw_circle(Vector2(size.x - 251, 50), 4, Color("8dd9a3") if game.connected else RED)
 	text_at(Vector2(size.x - 236, 56), game.network_status + "   ·   " + str(g.players.size()), 16)
 	text_at(
@@ -195,22 +195,29 @@ func _draw():
 	if g.players.has(game.local_id):
 		var player = g.players[game.local_id]
 		var field=g.stock.field
-		var stop:int=field.index(s.position)
-		var dz:float=field.offset(s.position)
+		var climate=field.terrain.climate
+		var zone=climate.at(g,player.pos)
+		text_at(Vector2(size.x-254,111),"%s   ·   %+d °C"%[climate.NAMES[climate.biome(zone)],roundi(6.+zone.x*38.)],16,CREAM)
+		var seed_id:int=g.stock.data.world_seed
+		var stop:int=field.Regions.nearest(seed_id,s.position)
+		var dz:float=s.position-field.Regions.station(seed_id,stop)
 		var site_name:String=field.title(g.stock,stop)
 		var journey:String
 		if g.stock.data.deployed:
 			journey="Трап открыт   •   Состав закреплён"
-			if player.pos.x>2.08:
-				journey="%s   •   До трапа %d м"%[site_name,roundi(player.pos.distance_to(Vector3(5.88,-1.86,23.65)))]
-		elif absf(dz)<=field.WINDOW and not s.tunnel:
+			if field.offboard(player.pos):
+				var back:Vector3=Vector3(5.88,-1.86,23.65)-player.pos
+				var angle=atan2(back.x,-back.z)+player.yaw
+				var arrow=["↑","↗","→","↘","↓","↙","←","↖"][posmod(roundi(angle*4/PI),8)]
+				journey="%s    Трап   ·   %d м"%[arrow,roundi(back.length())]
+		elif absf(dz)<=30.0 and not s.tunnel:
 			journey=site_name+"    /    Вагон 03   •   Трап"
 		else:
 			var direction:= -1 if s.speed<0 or (s.speed==0 and s.reverser<0) else 1
-			var next:int=ceili(s.position/field.SPACING) if direction>0 else floori(s.position/field.SPACING)
-			journey="%s   •   %d м до стоянки"%[field.title(g.stock,next),roundi(absf(next*field.SPACING-s.position))]
+			var next:int=field.Regions.nearest(seed_id,s.position,direction)
+			journey="%s   •   %d м до стоянки"%[field.title(g.stock,next),roundi(absf(field.Regions.station(seed_id,next)-s.position))]
 		badge(28,110,307,journey)
-		if player.pos.x>2.08 or player.fight.hand!="" or g.stock.Vest.worn(g.stock,game.local_id):
+		if field.offboard(player.pos) or player.fight.hand!="" or g.stock.Vest.worn(g.stock,game.local_id):
 			combat(player,g,mid)
 		if g.bucket.owner == game.local_id:
 			badge(28, size.y - 112, 280, "Ведро   %.1f кг      G   Поставить" % g.bucket.kg)
@@ -220,10 +227,13 @@ func _draw():
 			pass
 		elif game.focus != "":
 			hint(player, g, mid)
-		elif not game.exterior and player.pos.z>3.64 and player.pos.z<19.64:
+		elif not field.offboard(player.pos) and not game.exterior and player.pos.z>3.64 and player.pos.z<19.64:
 			badge(mid.x-246,size.y-131,492,"01   Мастерская    /    02   Склад    /    03   Снаряжение и трап")
-		elif player.pos.x>2.08:
-			badge(mid.x-234,size.y-131,468,"Подойдите к добыче   •   E   Взять   /   V   Вид из глаз")
+		elif field.offboard(player.pos):
+			var depth=field.terrain.depth(g,player.pos)
+			var hint_text="Подойдите к добыче   •   E   Взять   /   V   Вид из глаз"
+			if depth>.035: hint_text="Вброд   ·   Глубина %.1f м   ·   Скорость %d %%"%[depth,roundi(100*field.terrain.pace(g,player.pos))]
+			badge(mid.x-234,size.y-131,468,hint_text)
 		elif player.pos.z>=19.64 and player.pos.z<27.4:
 			badge(mid.x-251,size.y-131,502,"E   Жёлтая рукоять трапа напротив станков")
 		elif not game.exterior and g.time < 26 and s.reverser == 0:
@@ -256,7 +266,7 @@ func hint(player, g, mid):
 		sub="E    Открыть"
 		match site.kind:
 			"ramp":
-				sub="E    Поднять трап" if g.stock.data.deployed else "E    Опустить трап на стоянке"
+				sub="E    Поднять трап" if g.stock.data.deployed else "E    Опустить трап после остановки"
 			"station":
 				value=g.stock.phase(k,g.time)
 				var job = g.stock.data.jobs[k]
@@ -357,7 +367,7 @@ func guide(mid: Vector2):
 		["Вода и пар", "Синий маховик подаёт воду. Поддув слева от топки усиливает огонь."],
 		["1   ·   2   ·   3", "У кольца свистка выберите сигнал. Звук привлекает Кабанэ."],
 		["Авария", "Красные ручки слева и в вагонах. После остановки верните ручку."],
-		["Вагон 03", "На стоянке опустите трап. Внутри — оружейная и паровая станции."],
+		["Вагон 03", "Остановитесь вне тоннеля, закройте тягу и опустите трап."],
 		["F2   ·   F5", "Сеть и выход   /   Сохранить мир. Автосохранение каждые 30 с."]
 	]
 	for i in rows.size():

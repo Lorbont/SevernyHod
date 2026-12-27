@@ -32,6 +32,8 @@ func _init():
 		site(key,s[0],"salvage",Vector3(s[1],0.69,s[2]))
 	site("bunker","Угольный лоток","bunker",Vector3(0.54,1.0,2.52))
 	site("ramp","Экспедиционный трап","ramp",Vector3(1.59,1.12,22.58))
+	data.world_seed=randi_range(1,2147483646)
+	data.loaded_stops={}
 	data.deployed = false
 	data.stop = 0
 	data.equipped={}
@@ -239,12 +241,12 @@ func nearby(g,id,key) -> bool:
 		return false
 	var p: Vector3 = g.players[id].pos
 	var at: Vector3 = data.sites[key].pos
-	if at.x > 2.08:
-		if not data.deployed or p.x < 2.08:
+	if absf(at.x) > 2.08 or at.y < -0.5:
+		if not data.deployed or not field.offboard(p):
 			return false
-	elif at.z > 3.65 + g.loco.s.cars.size()*8:
+	elif field.offboard(p) or at.z > 3.65 + g.loco.s.cars.size()*8:
 		return false
-	if at.x <= 2.08 and (p.z < 2.4 and at.z > 3.75 or at.z < 2.4 and p.z > 3.75):
+	if at.y>=-0.5 and absf(at.x) <= 2.08 and (p.z < 2.4 and at.z > 3.75 or at.z < 2.4 and p.z > 3.75):
 		return false
 	return (p + Vector3.UP*1.03).distance_to(at) <= cfg.reach
 
@@ -270,9 +272,9 @@ func drop_position(g,id,height) -> Vector3:
 		for i in [0,1,-1,2,-2,3,-3,4,-4,5,-5,6]:
 			var facing: Vector3 = Vector3.FORWARD.rotated(Vector3.UP,p.yaw+i*PI/6)
 			var point: Vector3 = g.constrain(p.pos,p.pos+facing*radius)
-			if point.x>2.08 and point.x<5.88:
+			if point.x>2.08 and point.x<5.88 and point.y> -1.86:
 				point=Vector3(1.48,0,23.65) if point.x<4.0 else Vector3(6.23,-1.86,23.65)
-			if point.x <= 2.08 and point.z>=4.12 and point.z<19.05:
+			if point.y>=0 and absf(point.x) <= 2.08 and point.z>=4.12 and point.z<19.05:
 				point.x=clampf(point.x,-0.68,0.68)
 			var gap: float = point.distance_to(p.pos)
 			for key in data.sites:
@@ -284,6 +286,7 @@ func drop_position(g,id,height) -> Vector3:
 			if gap>best_gap:
 				best_gap=gap
 				best=point+Vector3.UP*height
+				best.y=maxf(best.y,field.terrain.WATER+height)
 			if gap>=0.63:
 				return best
 	return best

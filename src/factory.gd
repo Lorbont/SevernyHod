@@ -1,5 +1,6 @@
 extends "res://src/goods.gd"
 var shell
+var sections=[]
 var stations := {}
 var loose := {}
 var marks := {}
@@ -16,8 +17,8 @@ var length := 0.0
 var ramp
 var lever
 var gauge_hand
-var scenery
-var stop_id := -99999999
+var scenery:={}
+var scenery_seed:=-1
 var signatures := {}
 
 
@@ -62,8 +63,20 @@ func build(g,count):
 	plaque(slot,Vector3(0,0,-0.102),"УГОЛЬ",0.318,Vector3(0,PI,0))
 	var signpost=plaque(shell,Vector3(1.163,2.411,3.519),"МАСТЕРСКАЯ  •  СКЛАД",0.864,Vector3(0,PI,0))
 	signpost.scale=Vector3.ONE*1.52
-	batch(shell)
+	# Batch static meshes separately so each car can pivot on its bogies.
+	var moving_nodes=get_children()
+	moving_nodes.erase(shell)
+	for i in mini(3,count)+1:
+		sections.append(group(self,Vector3.ZERO,"Section"+str(i)))
+	for node in shell.get_children():
+		node.reparent(section(node.position.z))
+	for root in sections: batch(root)
+	for node in moving_nodes:
+		node.reparent(section(node.position.z))
 	refresh(g)
+
+func section(z:float):
+	return sections[clampi(1+floori((z-3.65)/8.),0,sections.size()-1)]
 
 
 func wall(key,s):
@@ -281,7 +294,7 @@ func refresh(g):
 			signatures.erase(key)
 	for key in d.sites:
 		var s = d.sites[key]
-		if s.pos.z > length and s.pos.x<=2.08:
+		if s.pos.y>=-0.5 and s.pos.z > length and absf(s.pos.x)<=2.08:
 			continue
 		if s.kind=="rack":
 			if not stations.has(key):
@@ -518,19 +531,26 @@ func update_field(g):
 	ramp.scale.x=lerpf(0.26,1.0,a)
 	lever.rotation.z=1.35*a
 	gauge_hand.rotation.z=2.3-4.6*g.loco.s.pressure/20.0
-	var stop:int=f.index(g.loco.s.position)
-	if stop_id!=stop:
-		stop_id=stop
-		if scenery:
-			scenery.free()
-		scenery=group(self,Vector3(0,-1.86,23.65))
-		build_stop(scenery,stop)
-	scenery.position.z=23.65+f.offset(g.loco.s.position)
-
+	var seed_id:int=stock.data.world_seed
+	var desired={}
+	var distance:float=g.loco.s.position
+	for c in f.Regions.wanted(g,2):
+		if c.x!=0: continue
+		for n in f.Regions.nearby(seed_id,(c.y+.5)*128,64): desired[n]=true
+	for n in scenery.keys():
+		if not desired.has(n) or scenery_seed!=seed_id:
+			scenery[n].queue_free()
+			scenery.erase(n)
+	scenery_seed=seed_id
+	for n in desired:
+		if not scenery.has(n):
+			scenery[n]=group(self,Vector3(0,-1.86,23.65))
+			build_stop(scenery[n],n)
+		scenery[n].position.z=23.65+distance-f.Regions.station(seed_id,n)
 
 func build_stop(root,stop):
 	var side:=1 if stop%2==0 else -1
-	landmark(root,posmod(stop,3),side)
+	landmark(root,stock.field.type_id(stock,stop),side)
 	var signpost=group(root,Vector3(9,0,-2.61*side))
 	signpost.rotation.y=-PI/2
 	for x in [-1,1]:
@@ -554,21 +574,17 @@ func build_stop(root,stop):
 			box(pad,Vector3(0,3.017,(j-4)*0.51),Vector3(3.49,0.081,0.053),RIM,Vector3(0,0,0.19))
 		if i==3:
 			for j in 4:
-				if posmod(stop,3)==0:
+				if stock.field.type_id(stock,stop)==0:
 					cyl(pad,Vector3(1.46,0.19+0.364*j,0),0.184,2.93,WOOD,ZAX,9)
 				else:
-					cyl(pad,Vector3(1.36,0.556,j*0.74-1.11),0.346,1.1,RUST if stop%3==1 else SLATE)
+					cyl(pad,Vector3(1.36,0.556,j*0.74-1.11),0.346,1.1,RUST if stock.field.type_id(stock,stop)==1 else SLATE)
 					for y in [0.16,0.95]:
 						cyl(pad,Vector3(1.36,y,j*0.74-1.11),0.356,0.055,IRON)
 	var rng:=RandomNumberGenerator.new()
-	rng.seed=stop+13813
-	for i in 260:
+	rng.seed=stock.field.Regions.roll(stock.data.world_seed,stop,0,6)
+	for i in 43:
 		var p := Vector3(rng.randf_range(6,39),0,rng.randf_range(-32,32))
-		if i%6==0:
-			cyl(root,p,0.312,0.376,RIM,Vector3(0.2,p.z,0.29),5,0.44)
-		else:
-			for j in 3:
-				cyl(root,p+Vector3((j-1)*0.09,0.099,0),0.079,rng.randf_range(0.218,0.491),["a3a143","716d31","b8a44f"][j],Vector3(0,i,(1-j)*0.42),4,0)
+		cyl(root,p,0.312,0.376,RIM,Vector3(0.2,p.z,0.29),5,0.44)
 	batch(root)
 
 
@@ -617,7 +633,7 @@ func landmark(root,kind,side):
 					rod(tower,Vector3(1.57*s,i*2.83,z),Vector3(-1.38*s,(i+1)*2.83,z),0.097,RIM,6)
 		wheel(tower,Vector3(0,9.23,1.579),1.622,RUST)
 		box(tower,Vector3(0,11.06,0),Vector3(5.2,0.27,4.13),IRON)
-	for i in 12:
+	for i in range(2,8):
 		for s in [-1,1]:
 			box(root,Vector3(37.99,0.718,s*(i*2.92+2.922)),Vector3(0.136,1.473,0.136),WOOD)
 			for y in [0.43,1.25]:

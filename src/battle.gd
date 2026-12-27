@@ -33,26 +33,24 @@ func kit(w,id):
 	w.insert(w.data.bins[bag],spare,w.cfg.bag)
 	w.data.revision+=1
 
-func arrive(g):
-	var stop=g.stock.data.stop
+func arrive(g,stop):
 	if not guards.has(stop):
 		var sign_z:=1 if stop%2==0 else -1
 		guards[stop]=[]
 		for i in 3:
-			var at:=Vector3([22.0,28.0,33.0][i],0,23.65+sign_z*[-2.7,14.4,-20.3][i]-stop*g.stock.field.SPACING)
-			guards[stop].append({"guard":true,"id":"post%d_%d"%[stop,i],"pos":at,"home":at,
+			var at:=Vector3([22.0,28.0,33.0][i],0,23.65+sign_z*[-2.7,14.4,-20.3][i]-g.stock.field.Regions.station(g.stock.data.world_seed,stop))
+			guards[stop].append({"station_id":stop,"guard":true,"id":"post%d_%d"%[stop,i],"pos":at,"home":at,
 				"search":0.0,"target":at,"life":g.stock.cfg.combat.enemyLife,"hurt":-9.0,"next":0.0})
 	g.enemies.append_array(guards[stop])
 	guards.erase(stop)
 
-func depart(g):
+func depart(g,stop):
 	var stored:=[]
 	for e in g.enemies.duplicate():
-		if e.has("guard"):
+		if e.get("station_id") == stop:
 			g.enemies.erase(e)
 			stored.append(e)
-	guards[g.stock.data.stop]=stored
-	shots.clear()
+	guards[stop]=stored
 
 func equipped(g,id,k):
 	var w=g.stock
@@ -154,8 +152,6 @@ func command(g,id,op,serial):
 			noise(g,id,"latch")
 			return true
 		"wind","attack","release":
-			if p.pos.x<5.88 or not w.data.deployed:
-				return fail(g,id,"Для атаки спуститесь с трапа на землю")
 			if r.hp<=0:
 				return fail(g,id,"Требуется ремонт в оружейной мастерской")
 			if r.k=="katana": return sword_action(g,id,p,r,op)
@@ -267,7 +263,9 @@ func complete(g,id,p,r):
 	b.action=""
 
 func target_pos(g,e):
-	return e.pos+Vector3(0,-1.86,g.loco.s.position)
+	var pos:Vector3=e.pos+Vector3(0,0,g.loco.s.position)
+	pos.y=g.stock.field.terrain.at(g,pos)
+	return pos
 
 func hit(g,id,e,damage):
 	e.life=maxi(0,e.get("life",int(g.stock.cfg.combat.enemyLife))-damage)
@@ -305,7 +303,7 @@ func projectiles(g,dt):
 		shot.vel.y-=2.7*dt
 		var b:Vector3=a+shot.vel.normalized()*minf(c.range-shot.travel,shot.vel.length()*dt)
 		var target=null
-		var end=b.y<=-1.82 or b.x<5.88
+		var end=b.y<=w.field.terrain.at(g,b)+.04 or (w.field.beside_train(g,b) and not w.field.beside_train(g,a))
 		for s in w.data.sites.values():
 			if not s.has("cache"): continue
 			var obstacle=AABB(s.pos-Vector3(0.52,0.5,0.69),Vector3(1.0,0.9,1.38))
@@ -328,21 +326,21 @@ func projectiles(g,dt):
 			hit(g,shot.owner,target,roundi(c.shot*scale))
 		if end or shot.travel>=c.range-0.001:
 			shots.erase(shot)
-			var dz:float=w.field.offset(g.loco.s.position)
-			if randf()<c.recover and b.x>=5.88 and b.x<=37.68 and absf(b.z-23.65-dz)<49.7:
-				w.spawn(shot.round,Vector3(b.x,-1.69,b.z))
+			if randf()<c.recover and not w.field.beside_train(g,b):
+				w.spawn(shot.round,Vector3(b.x,maxf(w.field.terrain.WATER,w.field.terrain.at(g,b))+.17,b.z))
+				if not w.data.deployed: w.field.stream(g,true,true)
 				w.data.revision+=1
 
 func enemies(g,dt):
 	for e in g.enemies:
 		if e.get("life",1)<=0: continue
 		var pos:Vector3=target_pos(g,e)
-		if pos.x<5.8 or absf(pos.z-23.65)>86: continue
+		if not e.has("guard") and absf(pos.z-23.65)>86: continue
 		var nearest=null
 		var distance:=34.0 if e.search>0 else 6.0
 		for id in g.players:
 			var p=g.players[id]
-			if p.pos.x<5.88 or p.fight.life<=0: continue
+			if not g.stock.field.offboard(p.pos) or p.fight.life<=0: continue
 			var d:float=p.pos.distance_to(pos)
 			if d<distance:
 				distance=d
@@ -352,8 +350,8 @@ func enemies(g,dt):
 			e.search=8.0
 			e.yaw=atan2(p.pos.x-pos.x,p.pos.z-pos.z)
 			if distance>1.36:
-				var next=g.stock.field.outside(g,pos,pos.move_toward(p.pos,dt*1.42))
-				e.pos=next-Vector3(0,-1.86,g.loco.s.position)
+				var next=g.stock.field.outside(g,pos,pos.move_toward(p.pos,dt*1.42*g.stock.field.terrain.pace(g,pos)))
+				e.pos=Vector3(next.x,0,next.z-g.loco.s.position)
 			elif g.time>=e.get("next",0.0) and g.time-e.get("hurt",-10)>0.42:
 				e.next=g.time+1.55
 				var b=p.fight
@@ -392,8 +390,8 @@ func tick(g,dt):
 			strike(g,id,p,r,b.action=="smash")
 		if b.action!="" and g.time>=b.until:
 			complete(g,id,p,r)
+	projectiles(g,dt)
 	if g.stock.data.deployed:
-		projectiles(g,dt)
 		enemies(g,dt)
 
 func sword_action(g,id,p,r,op):

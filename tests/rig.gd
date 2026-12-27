@@ -19,6 +19,23 @@ func expect(condition, label):
 
 
 func run():
+	var route=preload("res://src/route.gd")
+	for distance in range(-2000,2100,13):
+		var n=distance+23.65
+		var forward=route.offset(72913,n+.5)-route.offset(72913,n-.5)+Vector3.FORWARD
+		expect(absf(forward.length()-1.)<.0002,"track length")
+		expect(absf(forward.y*1000.-route.grade(distance))<.02,"gradient")
+		var car=route.pose(72913,distance,7.65,3.)
+		var next=route.pose(72913,distance,15.65,3.)
+		var joint=Vector3.BACK*11.65
+		expect((car*joint).distance_to(next*joint)<.08,"coupler gap %d %f"%[distance,(car*joint).distance_to(next*joint)])
+		expect(car.basis.is_conformal(),"rigid coach")
+	for i in range(-8,9):
+		var a=Vector2i(0,i)
+		var b=a+Vector2i.DOWN
+		var p=route.tile(72913,a,100.)+route.local(72913,a,Vector3(0,0,-128))
+		var q=route.tile(72913,b,100.)+route.local(72913,b,Vector3.ZERO)
+		expect(p.distance_to(q)<.001,"rail seam")
 	var actor = Person.new()
 	root.add_child(actor)
 	actor.build(0)

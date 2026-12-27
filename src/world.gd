@@ -1,13 +1,17 @@
 extends "res://src/workshop.gd"
 
-var ground
-var woods
-var track
+const Regions=preload("res://src/regions.gd")
+var tiles:={}
+var flora=preload("res://src/flora.gd").new()
+var seed_id:=-1
+var next_refresh:=-1.0
+const Route=preload("res://src/route.gd")
 var tunnel
 var foes := {}
 var bolts := {}
-var ties
 var fog
+var snow
+var sun
 var sparks := []
 var tick := 0.0
 
@@ -29,78 +33,23 @@ func build():
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.tonemap_exposure = 0.87
 	env.fog_enabled = true
-	env.fog_density = 0.0058
+	env.fog_density = 0.008
 	env.fog_light_color = Color("dbdacf")
 	fog = env
 	var sky_node = WorldEnvironment.new()
 	sky_node.environment = env
 	add_child(sky_node)
-	var sun = DirectionalLight3D.new()
+	make_snow()
+	sun = DirectionalLight3D.new()
 	add_child(sun)
 	sun.rotation_degrees = Vector3(-32, -42, 0)
 	sun.light_color = Color("ffdeb0")
 	sun.light_energy = 0.68
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 44.0
+	sun.directional_shadow_max_distance = 33.0
+	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_bias = 0.045
 	sun.shadow_normal_bias = 1.4
-	ground = box(self, Vector3(0, -2.36, 0), Vector3(660, 1, 710), "82805d")
-	track = group(self)
-	box(track, Vector3(0, -1.78, 0), Vector3(4.93, 0.28, 620), "635d52")
-	ties = group(self)
-	for i in range(-130, 160):
-		box(ties, Vector3(0, -1.623, i * 0.794), Vector3(3.43, 0.157, 0.226), "453934")
-	batch(ties)
-	for side in [-1, 1]:
-		box(track, Vector3(side * 1.14, -1.505, 0), Vector3(0.117, 0.128, 620), RIM)
-	woods = group(self)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4014
-	for i in 560:
-		var x := rng.randf_range(6, 140) * (1 if i % 2 == 0 else -1)
-		if x>0 and x<41:
-			x+=36.0
-		var z := rng.randf_range(-220, 220)
-		var h := rng.randf_range(4, 17)
-		cyl(woods, Vector3(x, h * 0.28 - 2, z), h * 0.023, h * 0.55, "503e32", Vector3.ZERO, 6)
-		for j in 3:
-			cyl(
-				woods,
-				Vector3(x, h * (0.39 + j * 0.192) - 2, z),
-				h * (0.26 - j * 0.054),
-				h * 0.57,
-				["355f55", "3e685c", "53765e", "234946"][i % 4],
-				Vector3.ZERO,
-				7,
-				0
-			)
-	for i in 68:
-		var x := rng.randf_range(112, 224) * (1 if i % 2 == 0 else -1)
-		cyl(
-			woods,
-			Vector3(x, 0, rng.randf_range(-246, 246)),
-			rng.randf_range(49, 102),
-			rng.randf_range(57, 146),
-			"68818c",
-			Vector3.ZERO,
-			6,
-			0.25
-		)
-	for i in range(-7, 8):
-		var z := i * 28.0
-		cyl(woods, Vector3(-4.84, 1.34, z), 0.136, 6.8, WOOD, Vector3.ZERO, 8)
-		box(woods, Vector3(-4.84, 4.35, z), Vector3(2.15, 0.13, 0.138), WOOD)
-		for x in [-5.71, -4.01]:
-			rod(woods, Vector3(x, 4.44, z), Vector3(x, 4.44, z + 28), 0.022, BLACK, 5)
-	batch(woods)
-	# Fifteen telegraph spans make one tile. Repeat the same instances at the seam.
-	for offset in [-420.0, 420.0]:
-		var tile := Node3D.new()
-		for node in woods.get_children():
-			if node is MultiMeshInstance3D:
-				tile.add_child(node.duplicate())
-		woods.add_child(tile)
-		tile.position.z = offset
 	tunnel = group(self)
 	for side in [-1, 1]:
 		box(tunnel, Vector3(side * 4.4, 1.9, 0), Vector3(0.9, 8.52, 220), "383c40")
@@ -122,13 +71,14 @@ func update(g, dt):
 	tick += dt
 	var s = g.loco.s
 	var pos: float = s.position
-	ties.position.z = fposmod(pos, 0.794)
-	woods.position.z = fposmod(pos + 210, 420) - 210
-	tunnel.position.z = fposmod(pos - 1330 + 900, 1800) - 900
-	ground.material_override = mat(
-		"cfdbdb" if s.rail == "snow" else ("625744" if s.rail == "dirty" else "82805d")
-	)
-	fog.fog_density = 0.012 if s.rail in ["wet", "snow"] else 0.0058
+	if tick>=next_refresh or seed_id!=g.stock.data.world_seed:
+		refresh(g)
+		weather(g)
+		next_refresh=tick+.25
+	for c in tiles:
+		tiles[c].position=Route.tile(seed_id,c,pos)
+	var tz=fposmod(pos - 1330 + 900, 1800) - 900
+	tunnel.transform=Route.pose(seed_id,pos,tz,100.).translated_local(Vector3.BACK*tz)
 	for i in sparks.size():
 		var n = sparks[i]
 		n.visible = s.slip
@@ -142,7 +92,7 @@ func update(g, dt):
 	var visible_ids := {}
 	trace(g)
 	for e in g.enemies:
-		if absf(e.pos.z + pos) > 167 or (e.get("life",1)<=0 and g.time-e.hurt>0.67):
+		if absf(e.pos.z + pos) > 167 and not e.has("guard") or (e.get("life",1)<=0 and g.time-e.hurt>0.67):
 			continue
 		visible_ids[e.id] = true
 		if not foes.has(e.id):
@@ -168,7 +118,7 @@ func update(g, dt):
 			box(bar,Vector3.ZERO,Vector3(0.94,0.089,0.025),BLACK)
 			box(bar,Vector3(0,0,0.025),Vector3(0.89,0.055,0.021),mat("ef7848",0,1.35)).name="Meter"
 		var enemy = foes[e.id]
-		enemy.position = e.pos + Vector3(0, -1.85, pos)
+		enemy.position = g.battle.target_pos(g,e)
 		enemy.rotation.y = e.get("yaw",signf(e.pos.x)*PI/2-PI)+PI
 		enemy.rotation.z = 0.091 * sin(tick * 11) if e.search > 0 else 0.0
 		var since:float=g.time-e.get("hurt",-10)
@@ -207,3 +157,172 @@ func trace(g):
 		if not active.has(id):
 			bolts[id].queue_free()
 			bolts.erase(id)
+
+func refresh(g):
+	flora.terrain=g.stock.field.terrain
+	var wanted=Regions.wanted(g,2)
+	for c in tiles.keys():
+		if not wanted.has(c) or seed_id!=g.stock.data.world_seed:
+			tiles[c].queue_free()
+			tiles.erase(c)
+	seed_id=g.stock.data.world_seed
+	for c in wanted:
+		if not tiles.has(c): tiles[c]=make_tile(c)
+		var patch=tiles[c].get_node_or_null("Undergrowth")
+		if wanted[c]<2 and not patch:
+			patch=group(tiles[c])
+			patch.name="Undergrowth"
+			flora.undergrowth(patch,c,seed_id)
+		elif wanted[c]>=2 and patch:
+			patch.queue_free()
+
+func make_tile(c:Vector2i):
+	var tile=group(self)
+	flora.populate(tile,c,seed_id)
+	if c.x==0:
+		build_track(tile,c)
+	return tile
+
+func make_snow():
+	snow=GPUParticles3D.new()
+	snow.amount=1300
+	snow.lifetime=4.
+	snow.preprocess=3.
+	snow.local_coords=true
+	snow.visibility_aabb=AABB(Vector3(-25,-20,-25),Vector3(50,40,50))
+	var particles=ParticleProcessMaterial.new()
+	particles.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	particles.emission_box_extents=Vector3(14,1,14)
+	particles.gravity=Vector3(.32,-.4,.15)
+	particles.direction=Vector3(.5,-1,.17)
+	particles.spread=17.
+	particles.initial_velocity_min=2.2
+	particles.initial_velocity_max=3.8
+	particles.scale_min=.45
+	particles.scale_max=1.2
+	snow.process_material=particles
+	var flake=QuadMesh.new()
+	flake.size=Vector2(.031,.047)
+	var white=StandardMaterial3D.new()
+	white.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	white.billboard_mode=BaseMaterial3D.BILLBOARD_ENABLED
+	white.albedo_color=Color("e2e8ee")
+	flake.material=white
+	snow.draw_pass_1=flake
+	snow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	snow.emitting=false
+	add_child(snow)
+
+func weather(g):
+	var camera=get_viewport().get_camera_3d()
+	if not camera: return
+	var eye=camera.global_position
+	var cl=g.stock.field.terrain.climate
+	var v=cl.at(g,eye)
+	var m=cl.cover(v)
+	var tint=Color("e3d6c3").lerp(Color("acbec1"),cl.conifers(v))
+	tint=tint.lerp(Color("9ca690"),m.g).lerp(Color("f4d6aa"),m.b)
+	tint=tint.lerp(Color("92a5bf"),v.z).lerp(Color("99857b"),m.a).lerp(Color("dbe7f8"),m.r)
+	fog.fog_light_color=tint
+	fog.fog_density=.008+m.g*.014+m.a*.009+m.r*.006
+	fog.sky.sky_material.sky_horizon_color=tint
+	sun.light_color=Color("ffdeb0").lerp(Color("d5e5ff"),maxf(m.r,v.z))
+	sun.light_energy=.68-.28*m.g-.36*m.a-.16*m.r
+	var blowing=m.r>.18 and not g.stock.field.beside_train(g,eye) and not g.loco.s.tunnel
+	snow.visible=blowing
+	snow.emitting=blowing
+	if blowing:
+		snow.amount_ratio=m.r
+		snow.global_position=eye+Vector3(-3,6,0)
+	for mat in flora.materials:
+		mat.set_shader_parameter("wind",1.+m.r*.9+m.b*.48+v.z*.38)
+
+func track_batch(tile,poses:Array,size:Vector3,col):
+	if poses.is_empty(): return
+	var shape=BoxMesh.new()
+	shape.size=size
+	shape.material=mat(col)
+	var mm=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=shape
+	mm.instance_count=poses.size()
+	for i in poses.size(): mm.set_instance_transform(i,poses[i])
+	var field=MultiMeshInstance3D.new()
+	field.multimesh=mm
+	tile.add_child(field)
+
+func build_track(tile,c):
+	var origin=Route.offset(seed_id,c.y*128.)
+	var rails=[]
+	var sleepers=[]
+	var bed=[]
+	for i in 128:
+		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,-i-.5,.5)
+		for side in [-1,1]:
+			rails.append(frame.translated_local(Vector3(side*1.14,-1.505,-i-.5)))
+		bed.append(frame.translated_local(Vector3(0,-1.78,-i-.5)))
+	for i in 160:
+		var z=-.8*i
+		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,z,.4)
+		sleepers.append(frame.translated_local(Vector3(0,-1.623,z)))
+	track_batch(tile,rails,Vector3(.117,.128,1.012),RIM)
+	track_batch(tile,bed,Vector3(4.93,.28,1.018),"635d52")
+	track_batch(tile,sleepers,Vector3(3.43,.157,.226),"453934")
+	var start=c.y*128.
+	for cycle in range(floori(start/1800.),floori((start+128.)/1800.)+1):
+		for branch in Route.branches(seed_id,cycle):
+			build_siding(tile,branch,start)
+	var poles=group(tile)
+	for i in 4:
+		var z=-32.*i
+		var n=c.y*128.-z
+		var pole=group(poles)
+		pole.position=Vector3.BACK*z+Route.offset(seed_id,n)-origin
+		pole.rotation.y=Route.tangent(seed_id,n).get_euler().y
+		cyl(pole,Vector3(-10.6,1.34,0),.136,6.8,WOOD,Vector3.ZERO,8)
+		box(pole,Vector3(-10.6,4.35,0),Vector3(2.15,.13,.138),WOOD)
+		for x in [-11.47,-9.77]:
+			var end=Vector3.BACK*(z-32.)+Route.offset(seed_id,n+32.)-origin
+			rod(poles,pole.transform*Vector3(x,4.44,0),end+Route.tangent(seed_id,n+32.).x*x+Vector3.UP*4.44,.022,BLACK,5)
+	batch(poles)
+
+func build_siding(tile,branch:Vector3,origin:float):
+	var rails=[]
+	var sleepers=[]
+	var bed=[]
+	var lower=maxf(branch.x,origin)
+	var upper=minf(branch.y,origin+128.)
+	if lower>=upper: return
+	var a=Route.branch_point(seed_id,branch,lower,origin)
+	for i in range(int(lower),int(upper)):
+		var b=Route.branch_point(seed_id,branch,i+1.,origin)
+		var chord=b-a
+		var basis=Basis.looking_at(chord,Vector3.UP)
+		var mid=(a+b)*.5
+		var stretch=basis.scaled_local(Vector3(1,1,chord.length()))
+		var x=absf(Route.lateral(branch,i+.5))
+		if x>.07:
+			for side in [-1,1]:
+				rails.append(Transform3D(stretch,mid+basis*Vector3(side*1.14,-1.501,0)))
+			bed.append(Transform3D(stretch,mid+basis*Vector3(0,-1.79,0)))
+		a=b
+	for i in 160:
+		var n=origin+i*.8
+		if n<lower or n>=upper or absf(Route.lateral(branch,n))<1.: continue
+		var pt=Route.branch_point(seed_id,branch,n,origin)
+		var direction=Route.branch_point(seed_id,branch,n+.4,origin)-pt
+		sleepers.append(Transform3D(Basis.looking_at(direction,Vector3.UP),pt+Vector3.DOWN*1.635))
+	var steel=RIM if branch.z==0. else "794e38"
+	track_batch(tile,rails,Vector3(.117,.128,1.016),steel)
+	track_batch(tile,bed,Vector3(4.93,.28,1.022),"645c50")
+	track_batch(tile,sleepers,Vector3(3.43,.157,.226),"49392e")
+	if branch.z>0 and branch.y<=origin+128.:
+		var stop=group(tile)
+		stop.position=Route.branch_point(seed_id,branch,branch.y,origin)
+		stop.basis=Route.tangent(seed_id,branch.y)
+		for side in [-1,1]:
+			rod(stop,Vector3(side*1.14,-1.45,2.),Vector3(side*1.14,-.38,0),.135,IRON)
+			box(stop,Vector3(side*1.14,-.99,0),Vector3(.22,1.15,.22),IRON)
+		box(stop,Vector3(0,-.36,0),Vector3(3.3,.39,.27),RED)
+		for i in range(-2,3):
+			box(stop,Vector3(.62*i,-.36,.143),Vector3(.29,.385,.026),IVORY)
