@@ -78,7 +78,7 @@ static func trees(seed_id:int,c:Vector2i)->PackedVector3Array:
 		var h=rng.randf_range(4,17)
 		var wx=c.x*SIZE+x
 		var wz=c.y*SIZE+north
-		if wx> -12. and wx<7.: continue
+		if absf(wx-54.)<6 or (wx> -12. and wx<7.): continue
 		var exclude=false
 		if wx>0 and wx<57:
 			for n in stops:

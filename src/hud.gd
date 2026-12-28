@@ -195,6 +195,17 @@ func _draw():
 	if g.players.has(game.local_id):
 		var player = g.players[game.local_id]
 		var field=g.stock.field
+		var point=g.Expedition.next_switch(g)
+		var way="Главный"
+		if g.Expedition.choice(g,point): way="Тупик" if posmod(int(point),1800)==370 else "Ветка"
+		var status="J   %s   ·   %d м"%[way,roundi(point-s.position-35.)]
+		var start=floori((s.position+35.)/1800.)*1800
+		if g.Expedition.choice(g,start+370) and s.position>=start+335 and s.position<=start+555:
+			status="Тупик · назад до стрелки" if s.position>=start+554. else "До упора · %d м"%roundi(start+555.-s.position)
+		if field.offboard(player.pos):
+			status=g.Expedition.prompt(g,player.pos)[0]
+			if player.pos.distance_to(Vector3(-3.6,-1.86,s.position+41.65-point))<3.: status="J   Стрелка   ·   "+way
+		badge(size.x-315,140,287,status)
 		var climate=field.terrain.climate
 		var zone=climate.at(g,player.pos)
 		text_at(Vector2(size.x-254,111),"%s   ·   %+d °C"%[climate.NAMES[climate.biome(zone)],roundi(6.+zone.x*38.)],16,CREAM)
@@ -232,7 +243,8 @@ func _draw():
 		elif field.offboard(player.pos):
 			var depth=field.terrain.depth(g,player.pos)
 			var hint_text="Подойдите к добыче   •   E   Взять   /   V   Вид из глаз"
-			if depth>.035: hint_text="Вброд   ·   Глубина %.1f м   ·   Скорость %d %%"%[depth,roundi(100*field.terrain.pace(g,player.pos))]
+			if player.pos.y< -15: hint_text="K   Удар киркой у жилы   /   K   Выход у таблички"
+			elif depth>.035: hint_text="Вброд   ·   Глубина %.1f м   ·   Скорость %d %%"%[depth,roundi(100*field.terrain.pace(g,player.pos))]
 			badge(mid.x-234,size.y-131,468,hint_text)
 		elif player.pos.z>=19.64 and player.pos.z<27.4:
 			badge(mid.x-251,size.y-131,502,"E   Жёлтая рукоять трапа напротив станков")

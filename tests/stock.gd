@@ -25,7 +25,7 @@ func approach(id,key):
 func _initialize():
 	g.join(1)
 	g.join(2)
-	expect(w.items.size()==64 and w.recipes.size()==54,"catalog")
+	expect(w.items.size()==66 and w.recipes.size()==54,"catalog")
 	var pile = w.data.bins.rack1[0]
 	expect(not act(1,"fetch","rack1",pile.id),"distance")
 	approach(1,"rack1")

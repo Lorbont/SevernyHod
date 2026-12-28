@@ -19,6 +19,7 @@ var lever
 var gauge_hand
 var scenery:={}
 var scenery_seed:=-1
+var observer_id=1
 var signatures := {}
 
 
@@ -534,9 +535,10 @@ func update_field(g):
 	var seed_id:int=stock.data.world_seed
 	var desired={}
 	var distance:float=g.loco.s.position
-	for c in f.Regions.wanted(g,2):
-		if c.x!=0: continue
-		for n in f.Regions.nearby(seed_id,(c.y+.5)*128,64): desired[n]=true
+	if g.players.has(observer_id):
+		var pos:Vector3=g.players[observer_id].pos
+		if absf(pos.x-25.)<300.:
+			for n in f.Regions.nearby(seed_id,distance+23.65-pos.z,290.): desired[n]=true
 	for n in scenery.keys():
 		if not desired.has(n) or scenery_seed!=seed_id:
 			scenery[n].queue_free()
@@ -551,6 +553,7 @@ func update_field(g):
 func build_stop(root,stop):
 	var side:=1 if stop%2==0 else -1
 	landmark(root,stock.field.type_id(stock,stop),side)
+	settlement(root,stop)
 	var signpost=group(root,Vector3(9,0,-2.61*side))
 	signpost.rotation.y=-PI/2
 	for x in [-1,1]:
@@ -638,3 +641,85 @@ func landmark(root,kind,side):
 			box(root,Vector3(37.99,0.718,s*(i*2.92+2.922)),Vector3(0.136,1.473,0.136),WOOD)
 			for y in [0.43,1.25]:
 				box(root,Vector3(37.99,y,s*(i*2.92+4.38)),Vector3(0.086,0.151,2.96),PINE)
+
+const Trip=preload("res://src/expedition.gd")
+func settlement(root,stop):
+	var kind=Trip.kind(stock.data.world_seed,stop)
+	var road="464240" if kind else "94704b"
+	box(root,Vector3(29,.005,14),Vector3(51,.035,4),road)
+	box(root,Vector3(32,.008,-14),Vector3(45,.035,4),road)
+	box(root,Vector3(34,.011,0),Vector3(3.9,.04,31),road)
+	box(root,Vector3(19,.012,-22),Vector3(2.8,.04,18),"926949")
+	box(root,Vector3(22,.011,-29),Vector3(7,.04,2.4),"926949")
+	for pos in Trip.homes(stock.data.world_seed,stop):
+		var h=group(root,pos)
+		if pos.z>0: h.rotation.y=PI
+		var col=[OAK,"844639","536469"][kind]
+		for board in 16:
+			box(h,Vector3(0,.01,board*.5-3.75),Vector3(8,.095,.493),["674c3a","795b43"][board%2] if kind!=2 else IRON)
+		lamp(h,Vector3(0,2.77,0),"ffcb8b",1.48,5.6)
+		cyl(h,Vector3(0,2.97,0),.32,.16,mat("ffd48a",.1,2.))
+		for s in [-1,1]:
+			box(h,Vector3(s*3.86,1.67,-3.81),Vector3(.32,3.4,.32),WOOD)
+		for j in 3:
+			box(h,Vector3(-2.7+j*.39,1.06,-2),Vector3(.28,.34,.29),[BRASS,TEAL,RUST][j])
+		box(h,Vector3(-1.9,1.96,-3.86),Vector3(2.4,1.3,.09),WOOD)
+		box(h,Vector3(-1.9,1.96,-3.79),Vector3(2.17,1.06,.04),"b6a57d")
+		var floors=[1,3,1][kind]
+		for level in floors:
+			var floor_node=group(h,Vector3.UP*3.4*level)
+			box(floor_node,Vector3(0,3.4,0),Vector3(8.7,.26,8.7),IRON)
+			box(floor_node,Vector3(0,1.7,-4),Vector3(8,3.4,.2),col)
+			for s in [-1,1]:
+				box(floor_node,Vector3(4*s,1.7,0),Vector3(.2,3.4,8),col)
+				box(floor_node,Vector3(2.55*s,1.7,4),Vector3(3,3.4,.2),col)
+				box(floor_node,Vector3(2.55*s,1.8,4.14),Vector3(1.46,1.45,.08),mat("f9bb62",.1,.66))
+				for j in [-1,0,1]:
+					box(floor_node,Vector3(2.55*s+.74*j,1.8,4.2),Vector3(.08,1.6,.1),IRON)
+			box(floor_node,Vector3(0,2.95,4),Vector3(2,.9,.2),col)
+			if level: box(floor_node,Vector3(0,1.25,4),Vector3(2,2.5,.2),col)
+		if kind==0:
+			for s in [-1,1]:
+				box(h,Vector3(2.2*s,4.19,0),Vector3(4.8,.22,9),TEAL,Vector3(0,0,-s*.34))
+		if kind==2: cyl(h,Vector3(2,5,-2),.62,10,RUST)
+		box(h,Vector3(-2,.82,-2),Vector3(2.7,.16,1.25),WOOD)
+		for j in [-1,1]: box(h,Vector3(-2+j,.4,-2),Vector3(.17,.8,1),IRON)
+		box(h,Vector3(3,1,-2),Vector3(1,2,2),TEAL)
+		for j in 3: box(h,Vector3(2.45,.4+j*.61,-2),Vector3(.12,.07,2),BRASS)
+		if kind==2: cyl(h,Vector3(2,.7,1),.6,1.4,RUST)
+		else: box(h,Vector3(2,.34,1),Vector3(1.35,.67,2.3),"98745e")
+		plaque(h,Vector3(0,2.89,4.15),["ДОМ","КВАРТАЛ","ЦЕХ"][kind],1.6)
+	var gate=group(root,Trip.GATE)
+	for s in [-1,1]:
+		box(gate,Vector3(1.6*s,1.6,0),Vector3(.42,3.2,1.3),WOOD)
+		box(gate,Vector3(1.6*s,2.13,.73),Vector3(.21,.42,.18),mat("ffad47",0,3))
+	box(gate,Vector3(0,3.18,0),Vector3(4,.48,1.5),WOOD)
+	box(gate,Vector3(0,1.55,-.64),Vector3(3,3,.1),BLACK)
+	plaque(gate,Vector3(0,3.18,.79),"ШАХТА   /   K",1.1).scale=Vector3.ONE*3.
+	var cave=group(root,Vector3.DOWN*30)
+	var rng=RandomNumberGenerator.new()
+	rng.seed=Trip.Regions.roll(stock.data.world_seed,stop,0,49)
+	box(cave,Vector3(30,-.18,-41),Vector3(28,.36,31),"55483c")
+	box(cave,Vector3(30,4.27,-41),Vector3(28,.6,31),"302f32")
+	for x in range(17,42):
+		for z in range(-55,-26):
+			var cell=Vector3(x+.5,0,z+.5)
+			if Trip.free_room(cell): continue
+			for axis in [Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD,Vector3.BACK]:
+				if not Trip.free_room(cell+axis): continue
+				box(cave,cell+Vector3.UP*2,Vector3(1.04,4.3,1.04),"3e4043")
+				for k in 3:
+					box(cave,cell+axis*.24+Vector3.UP*(.54+k*1.41),Vector3(1.1,1.42,1.12),["555050","4b4945","363538"][rng.randi()%3],Vector3(.14,rng.randf(),-.08))
+				break
+	for loc in [Vector3(24,0,-29),Vector3(23,0,-38),Vector3(28,0,-44),Vector3(35,0,-50)]:
+		lamp(cave,loc+Vector3.UP*3,"ffbf78",3.2,8)
+		ball(cave,loc+Vector3.UP*3.5,Vector3.ONE*.32,mat("ffbb57",0,4))
+		box(cave,loc+Vector3.UP*3.8,Vector3(4.6,.29,.29),WOOD)
+		for s in [-1,1]: box(cave,loc+Vector3(2*s,1.9,0),Vector3(.24,3.8,.24),WOOD)
+	plaque(cave,Trip.GATE+Vector3(0,1.6,1.25),"K   /   ВЫХОД",1.,Vector3(0,PI,0)).scale=Vector3.ONE*2.7
+	for i in 3:
+		var rock=Trip.VEINS[i]
+		ball(cave,rock+Vector3.UP*.49,Vector3(2.3,1.8,2.1),"363437")
+		for j in 10:
+			var a=j*2.4
+			box(cave,rock+Vector3(cos(a)*.75,.9+rng.randf()*.34,sin(a)*.75),Vector3(.44,.67,.39),mat(["a4bfcd","ef8248","c3ae64"][i],.44,.5),Vector3(a,a,.5))

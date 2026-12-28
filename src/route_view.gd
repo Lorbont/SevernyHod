@@ -34,6 +34,11 @@ func passenger(p:Vector3)->Transform3D:
 	return Transform3D(basis,(a*p).lerp(b*p,t)-basis*p)
 
 func outdoors(p:Vector3,feet:float)->Transform3D:
+	if p.y< -15 or (p.x>7 and p.x<58):
+		var north=distance+23.65-p.z
+		var site=Route.Regions.nearest(seed_id,north)
+		var at=Route.Regions.station(seed_id,site)
+		if absf(north-at)<56: return Route.pose(seed_id,distance,distance+23.65-at,1.)
 	return Route.ground(seed_id,distance,p,feet)
 
 func prop(g,p:Vector3)->Transform3D:

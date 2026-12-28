@@ -7,6 +7,7 @@ var seed_id:=-1
 var next_refresh:=-1.0
 const Route=preload("res://src/route.gd")
 var tunnel
+var second_portal
 var foes := {}
 var bolts := {}
 var fog
@@ -62,7 +63,21 @@ func build():
 				mat("ffaa4a", 0, 1.86)
 			)
 	box(tunnel, Vector3(0, 6.1, 0), Vector3(9.4, 1, 220), IRON)
+	for end in [-1,1]:
+		for side in [-1,1]:
+			box(tunnel,Vector3(side*5.,1.9,end*110),Vector3(2,8.5,2),"696056")
+			box(tunnel,Vector3(side*3.82,1.,end*111),Vector3(.32,5.8,.4),BRASS)
+		box(tunnel,Vector3(0,6.53,end*110),Vector3(12,1.9,2),IRON)
+		plaque(tunnel,Vector3(0,6.4,end*111.1),"ПЕРЕВАЛ",3.,Vector3(0,0 if end==1 else PI,0))
+	for side in [-1,1]:
+		for i in 12:
+			var radius=15.+sin(i*4.3)*3.
+			cyl(tunnel,Vector3(side*19.,-.2,i*17.-94.),14.4,radius*2,"54524b",Vector3(0.,i*.4,0.),7,.72)
+			cyl(tunnel,Vector3(side*6.,7.+radius*.45,i*17.-94.),14.,radius*.9,"646058",Vector3(0,i*.7,0),8,.49)
 	batch(tunnel)
+	second_portal=tunnel.duplicate()
+	add_child(second_portal)
+	box(second_portal,Vector3(0,1.7,-75),Vector3(8,8,2),BLACK)
 	for i in 26:
 		sparks.append(box(self, Vector3.ZERO, Vector3(0.019, 0.034, 0.138), mat("ffad47", 0, 2)))
 
@@ -71,14 +86,19 @@ func update(g, dt):
 	tick += dt
 	var s = g.loco.s
 	var pos: float = s.position
-	if tick>=next_refresh or seed_id!=g.stock.data.world_seed:
+	Route.turns=g.stock.data.get("turns",{})
+	if tick>=next_refresh or seed_id!=g.stock.data.world_seed or switch_hash!=hash(Route.turns):
 		refresh(g)
 		weather(g)
 		next_refresh=tick+.25
+	stream(g)
 	for c in tiles:
 		tiles[c].position=Route.tile(seed_id,c,pos)
 	var tz=fposmod(pos - 1330 + 900, 1800) - 900
 	tunnel.transform=Route.pose(seed_id,pos,tz,100.).translated_local(Vector3.BACK*tz)
+	second_portal.transform=tunnel.transform
+	var junction=floori((pos-430.)/1800.)*1800+900
+	second_portal.position.x+=94. if Route.turns.get(junction,false) else -94.
 	for i in sparks.size():
 		var n = sparks[i]
 		n.visible = s.slip
@@ -158,29 +178,110 @@ func trace(g):
 			bolts[id].queue_free()
 			bolts.erase(id)
 
+var pending=[]
+var observer=Vector3.ZERO
+var switch_hash=-1
+var pick
+func dirty(c):
+	var start=c.y*128
+	for n in Route.turns:
+		if start+128>=n-20 and start<n+905: return true
+	return false
+
 func refresh(g):
 	flora.terrain=g.stock.field.terrain
-	var wanted=Regions.wanted(g,2)
+	var center=Regions.cell(observer,g.loco.s.position)
+	var wanted={}
+	var changed=seed_id!=g.stock.data.world_seed
+	var rebranch=switch_hash!=hash(Route.turns)
+	switch_hash=hash(Route.turns)
+	pending.clear()
+	for radius in 3:
+		for i in range(-radius,radius+1):
+			for j in range(-radius,radius+1):
+				var c=center+Vector2i(i,j)
+				if wanted.has(c): continue
+				wanted[c]=radius
+				if changed or not tiles.has(c) or (rebranch and dirty(c)): pending.append(c)
 	for c in tiles.keys():
-		if not wanted.has(c) or seed_id!=g.stock.data.world_seed:
+		if changed or not wanted.has(c) or (rebranch and dirty(c)):
 			tiles[c].queue_free()
 			tiles.erase(c)
+		elif wanted[c]>=2 and tiles[c].has_node("Undergrowth"):
+			tiles[c].get_node("Undergrowth").queue_free()
 	seed_id=g.stock.data.world_seed
-	for c in wanted:
-		if not tiles.has(c): tiles[c]=make_tile(c)
-		var patch=tiles[c].get_node_or_null("Undergrowth")
-		if wanted[c]<2 and not patch:
-			patch=group(tiles[c])
-			patch.name="Undergrowth"
-			flora.undergrowth(patch,c,seed_id)
-		elif wanted[c]>=2 and patch:
-			patch.queue_free()
+
+func stream(g):
+	var center=Regions.cell(observer,g.loco.s.position)
+	if not pending.is_empty():
+		var c=pending.pop_front()
+		tiles[c]=make_tile(c)
+	for c in tiles:
+		if abs(c.x-center.x)>1 or abs(c.y-center.y)>1 or tiles[c].has_node("Undergrowth"): continue
+		var patch=group(tiles[c])
+		patch.name="Undergrowth"
+		flora.undergrowth(patch,c,seed_id)
+		break
+
+func tool(game):
+	observer=game.g.players[game.local_id].pos
+	if not pick:
+		pick=group(game.cam)
+		cyl(pick,Vector3(0,.13,0),.023,.63,WOOD)
+		for s in [-1,1]:
+			cyl(pick,Vector3(s*.105,.43,0),.047,.24,RIM,Vector3(0,0,s*1.35),7,.08)
+		box(pick,Vector3(0,.43,0),Vector3(.1,.088,.09),BRASS)
+	pick.visible=observer.y< -15 and game.g.players[game.local_id].fight.hand==""
+	var t=game.g.time-game.g.players[game.local_id].get("strike_at",-5.)
+	pick.position=Vector3(.32,-.37,-.59)
+	pick.rotation=Vector3(-.25-1.22*sin(PI*clampf(t/.53,0.,1.)),.24,.19)
+
+func road(tile,c):
+	if c.x!=0: return
+	var paving=[]
+	var marks=[]
+	for i in 64:
+		var where=Vector3(54,-1.856,-i*2.-1.)
+		var pt=Route.local(seed_id,c,where)
+		var b=Route.local(seed_id,c,where+Vector3.FORWARD)
+		var a=Route.local(seed_id,c,where+Vector3.BACK)
+		var basis=Basis.looking_at(b-a,Vector3.UP)
+		paving.append(Transform3D(basis.scaled_local(Vector3(1,1,a.distance_to(b)*.5)),pt))
+		if i%3==0: marks.append(Transform3D(basis,pt+Vector3.UP*.044))
+	track_batch(tile,paving,Vector3(6,.067,2.08),"454440")
+	track_batch(tile,marks,Vector3(.12,.03,1.4),"d5c899")
+	var start=c.y*128.
+	for cycle in range(floori(start/1800.),floori((start+128)/1800.)+1):
+		for branch in Route.branches(seed_id,cycle):
+			var n=branch.x-18.
+			if n<start or n>=start+128: continue
+			var lever=group(tile,Route.local(seed_id,c,Vector3(-3.6,-1.86,start-n)))
+			var chosen=Route.turns.get(int(branch.x),false)
+			cyl(lever,Vector3.UP*.7,.1,1.4,IRON)
+			rod(lever,Vector3.UP,Vector3(-.56 if chosen else .56,1.61,0),.062,RED)
+			ball(lever,Vector3.UP*2.,Vector3.ONE*.42,mat("ec9832" if chosen else "54df92",0,3))
+			plaque(lever,Vector3(0,1.82,.22),"J",.48)
+	for j in 128:
+		var n=start+j
+		var gap=flora.terrain.river_gap(seed_id,0,n)
+		if gap>24.: continue
+		var frame=Route.pose(seed_id,start-Regions.RAMP,-j-.5,.5)
+		var deck=group(tile)
+		deck.transform=frame.translated_local(Vector3(0,-1.86,-j-.5))
+		for s in [-1,1]:
+			box(deck,Vector3(s*2.37,-.26,0),Vector3(.32,.68,1.03),IRON)
+			box(deck,Vector3(s*2.43,1,0),Vector3(.09,.1,1.04),RIM)
+			if j%4==0: box(deck,Vector3(s*2.42,.51,0),Vector3(.11,1.1,.11),RIM)
+			if j%12==0: cyl(deck,Vector3(s*1.75,-1.7,0),.39,3.4,"675d54")
+			if j%4==0: rod(deck,Vector3(s*2.42,0,0),Vector3(s*2.42,1,-4),.065,IRON)
+		batch(deck)
 
 func make_tile(c:Vector2i):
 	var tile=group(self)
 	flora.populate(tile,c,seed_id)
 	if c.x==0:
 		build_track(tile,c)
+		road(tile,c)
 	return tile
 
 func make_snow():
@@ -251,17 +352,23 @@ func track_batch(tile,poses:Array,size:Vector3,col):
 	field.multimesh=mm
 	tile.add_child(field)
 
+func past_buffer(n:float)->bool:
+	var start=floori(n/1800.)*1800
+	return Route.turns.get(start+370,false) and n>=start+590 and n<start+760
+
 func build_track(tile,c):
 	var origin=Route.offset(seed_id,c.y*128.)
 	var rails=[]
 	var sleepers=[]
 	var bed=[]
 	for i in 128:
+		if past_buffer(c.y*128.+i): continue
 		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,-i-.5,.5)
 		for side in [-1,1]:
 			rails.append(frame.translated_local(Vector3(side*1.14,-1.505,-i-.5)))
 		bed.append(frame.translated_local(Vector3(0,-1.78,-i-.5)))
 	for i in 160:
+		if past_buffer(c.y*128.+i*.8): continue
 		var z=-.8*i
 		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,z,.4)
 		sleepers.append(frame.translated_local(Vector3(0,-1.623,z)))
@@ -291,7 +398,8 @@ func build_siding(tile,branch:Vector3,origin:float):
 	var sleepers=[]
 	var bed=[]
 	var lower=maxf(branch.x,origin)
-	var upper=minf(branch.y,origin+128.)
+	var bypass=branch.z>0 and Route.turns.get(int(branch.x),false)
+	var upper=minf(branch.y+(170. if bypass else 0.),origin+128.)
 	if lower>=upper: return
 	var a=Route.branch_point(seed_id,branch,lower,origin)
 	for i in range(int(lower),int(upper)):
@@ -301,24 +409,25 @@ func build_siding(tile,branch:Vector3,origin:float):
 		var mid=(a+b)*.5
 		var stretch=basis.scaled_local(Vector3(1,1,chord.length()))
 		var x=absf(Route.lateral(branch,i+.5))
-		if x>.07:
+		if x>.07 or i>=branch.y:
 			for side in [-1,1]:
 				rails.append(Transform3D(stretch,mid+basis*Vector3(side*1.14,-1.501,0)))
 			bed.append(Transform3D(stretch,mid+basis*Vector3(0,-1.79,0)))
 		a=b
 	for i in 160:
 		var n=origin+i*.8
-		if n<lower or n>=upper or absf(Route.lateral(branch,n))<1.: continue
+		if n<lower or n>=upper or (n<branch.y and absf(Route.lateral(branch,n))<1.): continue
 		var pt=Route.branch_point(seed_id,branch,n,origin)
 		var direction=Route.branch_point(seed_id,branch,n+.4,origin)-pt
 		sleepers.append(Transform3D(Basis.looking_at(direction,Vector3.UP),pt+Vector3.DOWN*1.635))
-	var steel=RIM if branch.z==0. else "794e38"
+	var steel=RIM if branch.z==0. or bypass else "794e38"
 	track_batch(tile,rails,Vector3(.117,.128,1.016),steel)
 	track_batch(tile,bed,Vector3(4.93,.28,1.022),"645c50")
 	track_batch(tile,sleepers,Vector3(3.43,.157,.226),"49392e")
-	if branch.z>0 and branch.y<=origin+128.:
+	if branch.z>0 and branch.y>origin and branch.y<=origin+128.:
 		var stop=group(tile)
 		stop.position=Route.branch_point(seed_id,branch,branch.y,origin)
+		if Route.turns.get(int(branch.x),false): stop.position.x-=6.4
 		stop.basis=Route.tangent(seed_id,branch.y)
 		for side in [-1,1]:
 			rod(stop,Vector3(side*1.14,-1.45,2.),Vector3(side*1.14,-.38,0),.135,IRON)

@@ -86,7 +86,9 @@ func grid(id:int,c:Vector2i)->PackedFloat32Array:
 			var land=flank*((ridge+folds+4.)*(1.-wet*.85)+detail+upland)
 			var clearance=smoothstep(flat,flat+12.,absf(x))
 			if x>0: clearance*=smoothstep(0.,18.,maxf(x-60.,gap-46.))
-			heights[row*STRIDE+col]=carve(id,x,north,land,wet,clearance)
+			var ground=carve(id,x,north,land,wet,clearance)
+			if absf(x-54.)<26.: ground=lerpf(BASE,ground,smoothstep(6.,26.,absf(x-54.)))
+			heights[row*STRIDE+col]=ground
 	if cache.size()>=128: cache.erase(cache.keys()[0])
 	cache[c]=heights
 	return heights
@@ -122,10 +124,14 @@ func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
 	for z in N+1:
 		for x in N+1:
 			var i=(z+1)*STRIDE+x+1
-			var warped=Route.local(id,c,Vector3(x*STEP,h[i],-z*STEP))
+			var wx=c.x*128+x*STEP
+			var wz=c.y*128+z*STEP
+			var bed=h[i]
+			if absf(wx)<21 and river_gap(id,wx,wz)<18: bed=WATER-1.1
+			var warped=Route.local(id,c,Vector3(x*STEP,bed,-z*STEP))
 			verts.append(warped)
 			if liquid:
-				warped.y=h[i]
+				warped.y=bed
 				wet_verts.append(warped)
 			normals.append(Vector3(h[i-1]-h[i+1],2*STEP,h[i+STRIDE]-h[i-STRIDE]).normalized())
 			uv.append(Vector2(x,z)/N)
@@ -139,7 +145,7 @@ func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
 				var a=z*(N+1)+x
 				var face=PackedInt32Array([a,a+N+1,a+1,a+1,a+N+1,a+N+2])
 				indices.append_array(face)
-				if liquid and minf(minf(h[i],h[i+1]),minf(h[i+STRIDE],h[i+STRIDE+1]))<WATER:
+				if liquid and (absf(wx)<28 or minf(minf(h[i],h[i+1]),minf(h[i+STRIDE],h[i+STRIDE+1]))<WATER):
 					wet_indices.append_array(face)
 	var arrays=[]
 	arrays.resize(Mesh.ARRAY_MAX)

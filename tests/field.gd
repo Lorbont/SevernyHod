@@ -74,7 +74,69 @@ func water_checks():
 	var swamp=map.height(seed_id,160,221838)
 	expect(swamp<map.WATER and swamp>map.WATER-1.3,"marsh pool")
 
+func expedition_checks():
+	var sim=Crew.new()
+	sim.join(1)
+	var stock=sim.stock
+	var d=stock.data
+	d.world_seed=72913
+	var s=sim.loco.s
+	var player=sim.players[1]
+	var e=sim.Expedition
+	expect(stock.command(sim,1,1,"switch"),"select spur")
+	s.position=556
+	e.travel(sim,554)
+	expect(s.position==555 and s.speed==0,"buffer stop")
+	s.position=0
+	expect(stock.command(sim,1,2,"switch"),"reverse and restore main")
+	s.position=600
+	expect(stock.command(sim,1,3,"switch"),"set independent fork")
+	d.deposits={Vector2i(0,0):3}
+	s.position=1331
+	e.travel(sim,1329)
+	var other=d.world_seed
+	expect(other!=72913 and d.deposits.is_empty(),"own territory")
+	d.deposits[Vector2i(1,1)]=6
+	s.position=1329
+	e.travel(sim,1331)
+	expect(d.world_seed==72913 and d.deposits.get(Vector2i(0,0))==3,"return parent")
+	s.position=1331
+	e.travel(sim,1329)
+	expect(d.world_seed==other and d.deposits.get(Vector2i(1,1))==6,"revisit fork")
+	s.position=1329
+	e.travel(sim,1331)
+	s.position=0
+	d.deployed=true
+	d.changed=-8.
+	s.parked=true
+	player.pos=Vector3(24,-1.86,-5.35)
+	expect(stock.command(sim,1,4,"dig") and player.pos.y< -15,"mine entry")
+	var serial=5
+	for point in [Vector3(20,0,-37),Vector3(28,0,-37),Vector3(28,0,-43),Vector3(28,0,-49),Vector3(37,0,-49)]:
+		var goal=point+Vector3(0,-31.86,23.65)
+		for j in 110: player.pos=sim.constrain(player.pos,player.pos.move_toward(goal,.1))
+		expect(player.pos.distance_to(goal)<.1,"connected mine rooms")
+		if e.VEINS.has(point):
+			sim.time+=1.
+			expect(stock.command(sim,1,serial,"dig"),"mine")
+			serial+=1
+			expect(not stock.command(sim,1,serial,"dig"),"swing cooldown")
+			serial+=1
+	for ore in ["iron_ore","copper_ore","zinc"]:
+		expect(stock.count(d.bins.bag1,ore)==1,ore)
+	player.pos=Vector3(24,-31.86,-5.35)
+	expect(stock.command(sim,1,serial,"dig") and player.pos.y> -2,"exit")
+	stock.fill_bin("bag1","iron_ore",2)
+	stock.fill_bin("bag1","coal",1)
+	expect(stock.station(sim,1,"load","smelter","steel"),"smelt ore")
+	expect(journal.save(sim),"save ore")
+	var copy=Crew.new()
+	copy.join(1)
+	expect(journal.restore(copy) and copy.stock.data.deposits==d.deposits,"persist deposits")
+	e.R.turns={}
+
 func _initialize():
+	expedition_checks()
 	water_checks()
 	g.join(1)
 	g.join(3)

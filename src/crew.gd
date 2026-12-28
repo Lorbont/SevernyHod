@@ -59,6 +59,7 @@ const READ_ONLY = [
 signal rejected(id: int, reason: String)
 var loco = EngineModel.new()
 var stock = preload("res://src/stock.gd").new()
+const Expedition=preload("res://src/expedition.gd")
 var battle = preload("res://src/battle.gd").new()
 var seen_revision := -1
 var players := {}
@@ -327,7 +328,7 @@ func release(id: int, seq: int = -1):
 
 func constrain(old: Vector3, pos: Vector3) -> Vector3:
 	if stock.data.deployed and stock.field.fraction(self)>=1 and (stock.field.offboard(old) or (pos.x>2.08 and absf(old.z-23.65)<=0.72)):
-		return stock.field.outside(self,old,pos)
+		return Expedition.collision(self,old,stock.field.outside(self,old,pos))
 	pos.y=0.0
 	pos.z = clampf(pos.z, -0.43, CAR_START + loco.s.cars.size() * CAR_LEN - 0.3)
 	if pos.z>=19.05 and pos.z<27.35:
@@ -460,7 +461,9 @@ func step(dt: float):
 		tick_player(id, dt)
 	if stock.data.deployed: stock.field.stream(self)
 	battle.tick(self,dt)
+	var previous=loco.s.position
 	loco.step(dt)
+	if route_enabled: Expedition.travel(self,previous)
 
 
 func snapshot() -> Array:

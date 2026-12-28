@@ -559,6 +559,8 @@ func _input(e):
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
 		match e.physical_keycode:
+			KEY_J: order("switch")
+			KEY_K: order("dig")
 			KEY_I, KEY_TAB:
 				if not help and not exterior and g.players.has(local_id):
 					inventory.open("")
@@ -672,6 +674,9 @@ func camera_pose(p, dt):
 		pov=true
 	var goal_fov := 46.0 if p.fight.aim else (51.0 if zoom else 72.0)
 	cam.fov = lerpf(cam.fov, goal_fov, 1 - exp(-dt * 12))
+	if p.pos.y< -15:
+		cam.position=eye
+		return true
 	if exterior:
 		cam.position = p.pos + Vector3(0, 4.0, 12.5).rotated(Vector3.UP, yaw + 1.18)
 		cam.position.y += pitch * 4
@@ -779,8 +784,10 @@ func _process(dt):
 	if waiting <= 0 and held != "" and p.use != held:
 		held = ""
 	var pov = camera_pose(p, dt) if graphics else false
+	cab.factory.observer_id=local_id
 	cab.update(g, dt)
 	if graphics:
+		world.tool(self)
 		world.update(g, dt)
 	for id in g.players:
 		if not people.has(id):

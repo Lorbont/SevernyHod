@@ -85,6 +85,19 @@ func arrive(w,dz,stop):
 			worn.state="Изношено"
 			w.insert(d.bins[key],worn,w.limits(key))
 			w.fill_bin(key,"seal",1)
+	var trip=preload("res://src/expedition.gd")
+	var caches=[Vector3(32,-31.63,Z+dz-51)]
+	for h in trip.homes(d.world_seed,stop):
+		caches.append(Vector3(h.x,-1.59,Z+dz+h.z-2.55*signf(h.z)))
+	for i in caches.size():
+		var key="pack"+str(w.uid())
+		w.site(key,"Шахтёрская сумка" if i==0 else "Запасы жителей","pack",caches[i])
+		d.sites[key].station_id=stop
+		if i==0:
+			w.fill_bin(key,"seal",2)
+			w.fill_bin(key,"coal",2)
+		else:
+			w.fill_bin(key,["oil","rubber","wood","fiber","copper"][Regions.roll(d.world_seed,stop,i,87)%5],2)
 	for i in 4:
 		w.spawn(w.make(["iron","copper","rubber","wood"][i],3),Vector3(8.7+3.1*i,-1.68,Z+dz+sin(i*13.4+stop)*4.0))
 

@@ -18,7 +18,18 @@ static func rise(n:float)->float:
 
 # dx/ds = S sin(t). Integrate 1-sqrt(1-(dx/ds)^2) to fourth order
 # for the longitudinal correction. Maximum distance error < 0.02 mm/m.
+static var turns={}
 static func offset(id:int,n:float)->Vector3:
+	var d=baseline(id,n)
+	var a=floori(n/1800.)*1800
+	var u=n-a
+	if turns.get(a+370,false):
+		d.x-=6.4*smoothstep(370.,436.,u)*(1.-smoothstep(600.,760.,u))
+	if turns.get(a+900,false):
+		d.x-=94.*smoothstep(900.,1200.,u)*(1.-smoothstep(1500.,1800.,u))
+	return d
+
+static func baseline(id:int,n:float)->Vector3:
 	var cycle=floori(n/1800.)
 	var u=n-1800.*cycle
 	if u>=1800.:
@@ -79,20 +90,17 @@ static func ground(id:int,distance:float,at:Vector3,feet:float)->Transform3D:
 	d+=(axis.x-Vector3.RIGHT)*at.x*fade-offset(id,distance+Regions.RAMP)
 	return Transform3D(basis,at+d-basis*at)
 
-# Branch intervals are shared by all streaming tiles, including negative chainage.
-# x=0 at the junction, x=-6.4 in the parallel section.
-static func branches(id:int,cycle:int)->Array:
+
+static func branches(_id:int,cycle:int)->Array:
 	var start=cycle*1800.
-	var key=Regions.roll(id,cycle,0,71)
-	var loop=start+48.+key%128
-	var spur=start+690.+(key>>8)%210
-	return [Vector3(loop,loop+258.+(key>>17)%135,0.),Vector3(spur,spur+119.+(key>>13)%112,1.)]
+	return [Vector3(start+370,start+590,1),Vector3(start+900,start+1450,0)]
 
 static func lateral(branch:Vector3,n:float)->float:
-	var x=-6.4*smoothstep(branch.x,branch.x+66.,n)
-	if branch.z==0.: x*=1.-smoothstep(branch.y-66.,branch.y,n)
-	return x
+	var sign_x=1. if turns.get(int(branch.x),false) else -1.
+	if branch.z>0:
+		var join=1.-smoothstep(branch.y+10.,branch.y+170.,n) if sign_x>0 else 1.
+		return sign_x*6.4*smoothstep(branch.x,branch.x+66.,n)*join
+	return sign_x*94.*smoothstep(branch.x,branch.x+300.,n)
 
 static func branch_point(id:int,branch:Vector3,n:float,origin:float)->Vector3:
-	var across=tangent(id,n).x*lateral(branch,n)
-	return offset(id,n)-offset(id,origin)+Vector3.FORWARD*(n-origin)+across
+	return offset(id,n)-offset(id,origin)+Vector3.FORWARD*(n-origin)+Vector3.RIGHT*lateral(branch,n)

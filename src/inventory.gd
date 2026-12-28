@@ -353,6 +353,7 @@ func ingredients(output,top,loaded:=false) -> bool:
 	for k in a.needs:
 		var n: int=int(a.needs[k])
 		var have: int=w.count(w.data.bins[bag],k)
+		if k in ["iron","copper"]: have+=w.count(w.data.bins[bag],k+"_ore")
 		for alt in w.Rifle.OPTIONS:
 			if w.Rifle.slot(alt)==k: have+=w.count(w.data.bins[bag],alt)
 		if have<n:
@@ -360,6 +361,7 @@ func ingredients(output,top,loaded:=false) -> bool:
 		tile(Rect2(SIDE_R,top,528,30 if output in ["carbine","katana"] else 45),TILE)
 		icon(k,Vector2(SIDE_R+30,top+(15 if output in ["carbine","katana"] else 22)),32 if output in ["carbine","katana"] else 47)
 		var title: String=w.items[k].title
+		if k in ["iron","copper"]: title+=" / руда"
 		if k=="coal":
 			title+="   ·   топливо"
 		word(SIDE_R+62,top+(21 if output in ["carbine","katana"] else 29),title,17)

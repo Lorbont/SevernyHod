@@ -286,7 +286,7 @@ func drop_position(g,id,height) -> Vector3:
 			if gap>best_gap:
 				best_gap=gap
 				best=point+Vector3.UP*height
-				best.y=maxf(best.y,field.terrain.WATER+height)
+				if p.pos.y> -15: best.y=maxf(best.y,field.terrain.WATER+height)
 			if gap>=0.63:
 				return best
 	return best
@@ -397,6 +397,8 @@ func operation(g,id,op,key,number,k,n,cell,rot,peer,version) -> bool:
 			return refuse("Сначала поставьте ящик клавишей G")
 		place(g,id)
 		return true
+	if op=="switch": return g.Expedition.toggle(g,id)
+	if op=="dig": return g.Expedition.dig(g,id)
 	if key != "" and not nearby(g,id,key):
 		return refuse("Подойдите ближе к объекту")
 	match op:
@@ -516,7 +518,7 @@ func station(g,id,op,key,k) -> bool:
 			for mat in need:
 				var left := int(need[mat])
 				for r in rows.duplicate():
-					if Rifle.slot(r.k) == mat:
+					if Rifle.slot(r.k) == mat or (key=="smelter" and r.k==mat+"_ore"):
 						var qty := mini(left,r.n)
 						staged.append(take(rows,r,qty))
 						left -= qty
