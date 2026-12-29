@@ -57,5 +57,5 @@ func rail(v:Vector3)->String:
 	return "wet" if v.y>.14 else "dry"
 
 func at(g,pos:Vector3)->Vector3:
-	setup(g.stock.data.world_seed)
+	setup(g.world_seed)
 	return sample(pos.x,g.loco.s.position+23.65-pos.z,pos.y+1.86)

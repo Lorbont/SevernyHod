@@ -1,7 +1,8 @@
 extends RefCounted
-## Only the authority touches disk. Runtime peer ids never own a persistent bag.
+## Only the authority writes a journey. Older releases keep their own saves.
 const Crew = preload("res://src/crew.gd")
-const VERSION = 2
+const VERSION = 3
+const DIRECTORY = "user://journeys"
 const FIELDS = ["s","history","last_reg","surge","slip_time","grip_time","wheel_excess",
 	"last_direction","neutral_passed","embers","last_fire","door_timer","whistle_program",
 	"previous_alerts","clock","previous_brake","brake_reserve"]
@@ -12,7 +13,7 @@ var claimed := false
 
 
 func _init(slot: String):
-	path = ProjectSettings.globalize_path("user://worlds/"+slot+".sav")
+	path = ProjectSettings.globalize_path(DIRECTORY.path_join(slot)+".sav")
 
 
 func claim() -> bool:
@@ -48,8 +49,6 @@ func release():
 func snapshot(g) -> Dictionary:
 	# Leave the live simulation untouched, including pending interactions.
 	var copy = Crew.new()
-	copy.stock.data = g.stock.data.duplicate(true)
-	copy.stock.next_uid = g.stock.next_uid
 	copy.apply(g.snapshot().duplicate(true))
 	for id in copy.players.keys():
 		if id!=1:
@@ -63,9 +62,8 @@ func snapshot(g) -> Dictionary:
 	var engine := {}
 	for k in FIELDS:
 		engine[k]=g.loco.get(k) if k!="s" else copy.loco.s
-	return {"format":VERSION,"loco":engine,"time":copy.time,"bucket":copy.bucket,"enemies":copy.enemies,
-		"host":copy.players.get(1,{}),"stock":copy.stock.data,"last_id":copy.stock.next_uid,
-		"archive":g.stock.field.archive,"guards":g.battle.guards,"shots":g.battle.shots}
+	return {"format":VERSION,"loco":engine,"time":copy.time,"bucket":copy.bucket,
+		"host":copy.players.get(1,{}),"world_seed":copy.world_seed,"turns":copy.turns}
 
 
 func read_file(name: String) -> Dictionary:
@@ -84,7 +82,7 @@ func read_file(name: String) -> Dictionary:
 	var record=bytes_to_var(bytes)
 	if not record is Dictionary or record.get("format")!=VERSION:
 		return {}
-	for k in ["loco","time","bucket","enemies","host","stock","last_id","archive"]:
+	for k in ["loco","time","bucket","host","world_seed","turns"]:
 		if not record.has(k):
 			return {}
 	for k in FIELDS:
@@ -134,21 +132,14 @@ func restore(g) -> bool:
 			continue
 		for k in FIELDS:
 			g.loco.set(k,record.loco[k])
-		g.stock.data=record.stock
-		g.stock.next_uid=record.last_id
-		g.stock.field.archive=record.archive
-		g.battle.guards=record.get("guards",{})
-		g.battle.shots=record.get("shots",[])
+		if not g.loco.s.has("bed"):
+			g.loco.Steam.prepare(g.loco.s,g.loco.c,false)
+		g.world_seed=record.world_seed
+		g.turns=record.turns
 		g.time=record.time
 		g.bucket=record.bucket
-		g.enemies=record.enemies
 		if not record.host.is_empty():
-			g.players[1]=record.host
-			if not g.players[1].has("fight"):
-				g.players[1].fight=g.battle.default_state()
-			var b=g.players[1].fight
-			b.aim=false
-			if b.action=="wind": b.action=""
+			g.players[1].merge(record.host,true)
 			g.input_time[1]=g.time
 		g.rebuild()
 		status="Поездка продолжена" if name==path else "Мир восстановлен из резервной копии"

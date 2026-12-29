@@ -24,12 +24,17 @@ func button(game, down, key = KEY_E):
 
 func aim(game, k, x, z):
 	var p = game.g.players[1]
-	p.pos = Vector3(x, 0, z)
+	p.pos = Vector3(x, game.g.Ark.U if z< -4. else 0., z)
+	await game.get_tree().process_frame
+	game.route_view.restore()
 	var delta: Vector3 = game.cab.aim(k) - (p.pos + Vector3.UP * 1.638)
 	game.yaw = atan2(-delta.x, -delta.z)
 	game.pitch = asin(delta.normalized().y)
 	for i in 3:
 		await game.get_tree().process_frame
+	if game.focus!=k:
+		game.route_view.restore()
+		print("FOCUS ",k, " pos ",p.pos," view ",game.cam.position," aim ",game.cab.aim(k)," pitch ",game.pitch," yaw ",game.yaw," ray ", -game.cam.basis.z," held ",game.held, " reachable ",game.g.reachable(1,k))
 	check(game.focus == k and game.g.reachable(1, k), k + " focus got " + game.focus)
 
 
@@ -56,9 +61,9 @@ func exercise(game):
 	s.opening = false
 	s.door = 0
 	s.regulator = 0
-	await drag(game, "reverser", 1.17, 0.12, 24)
+	await drag(game, "reverser", 0., -5.64, 24)
 	check(s.reverser == 72, "reverser motion " + str(s.reverser))
-	await drag(game, "regulator", 1.02, 0.11, 18)
+	await drag(game, "regulator", -.57, -5.64, 18)
 	check(s.regulator == 54 and s.speed > 0, "acceleration")
 	await aim(game, "bucket", -0.6, 1.08)
 	button(game, true)
@@ -104,29 +109,14 @@ func run(game):
 	print("Initial target ", game.focus)
 	check(game.focus == "reverser", "spawn")
 	await picture(game, "start")
-	button(game, true, KEY_F3)
-	await picture(game, "crew")
-	check(game.showcase.actor.skeleton.get_bone_count() == 56, "skeleton")
-	button(game, true, KEY_DOWN)
-	button(game, true, KEY_B)
-	await picture(game, "skeleton")
-	check(game.showcase.actor.active == "Walk" and game.showcase.bones, "inspection")
-	button(game, true, KEY_SPACE)
-	var frozen: float = game.showcase.phase
-	await tree.process_frame
-	check(frozen == game.showcase.phase, "stop frame")
-	button(game, true, KEY_B)
-	for i in game.showcase.NAMES.size():
-		game.showcase.select(i)
-		game.showcase.paused = true
-		game.showcase.phase = 0.55
-		await tree.process_frame
-		await tree.process_frame
-		check(game.showcase.actor.active == game.showcase.NAMES.keys()[i], "pose " + str(i))
-		if game.showcase.actor.active in ["Stoke", "Wheel", "Lift"]:
-			await picture(game, game.showcase.actor.active)
-	button(game, true, KEY_F3)
-	check(not game.showcase and game.hud.visible, "return to cab")
+	button(game, true, KEY_M)
+	check(game.chart, "route diagram")
+	await picture(game, "map")
+	button(game, true, KEY_J)
+	check(game.g.Rail.choice(game.g,370), "switch to siding")
+	button(game, true, KEY_J)
+	button(game, true, KEY_M)
+	check(not game.chart and not game.g.Rail.choice(game.g,370), "return to main line")
 	game.set_menu(true)
 	await picture(game, "menu")
 	game.set_menu(false)
@@ -142,7 +132,7 @@ func run(game):
 	game.g.start(8, "injector")
 	game.g.walk(8, Vector2.ZERO, 0, 0)
 	game.g.adjust(8, 0, 60)
-	game.g.players[1].pos = Vector3(1.11, 0, 0.07)
+	game.g.players[1].pos = Vector3(-.57, 3.26, -5.64)
 	game.yaw = 0.1
 	game.pitch = -0.28
 	game.focus = "regulator"

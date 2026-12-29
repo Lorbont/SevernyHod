@@ -15,7 +15,6 @@ const PERIOD=1600.
 const CROSSING=132.
 
 # Every river has a seeded course across the east-west extent of the map.
-# The crossing stays between the starter stop and the next possible station.
 func channel(id:int,x:float,index:int)->float:
 	var key=Regions.roll(id,index,0,45)
 	var phase=(key%628)*.01
@@ -26,15 +25,6 @@ func channel(id:int,x:float,index:int)->float:
 func river_gap(id:int,x:float,z:float)->float:
 	var n=roundi((z-CROSSING)/PERIOD)
 	return absf(z-channel(id,x,n))
-
-func depth(g,pos:Vector3)->float:
-	return maxf(0.,WATER-at(g,pos))
-
-func pace(g,pos:Vector3)->float:
-	if absf(pos.x)<8.: return 1.
-	var d=depth(g,pos)
-	var mud=climate.cover(climate.at(g,pos)).g
-	return lerpf(1.-mud*.21,.36,smoothstep(0.,1.16,d))
 
 func carve(id:int,x:float,z:float,land:float,wet:float,clearance:float)->float:
 	# A common datum prevents steps at lake outlets and confluences.
@@ -63,19 +53,13 @@ func grid(id:int,c:Vector2i)->PackedFloat32Array:
 	if cache.has(c): return cache[c]
 	var heights=PackedFloat32Array()
 	heights.resize(STRIDE*STRIDE)
-	var stops=Regions.nearby(id,(c.y+.5)*128,194.)
 	# An extra sample on every edge gives adjacent chunks identical normals.
 	for row in STRIDE:
 		var north=c.y*128+(row-1)*STEP
-		var gap=999.
-		for stop in stops:
-			gap=minf(gap,absf(north-Regions.station(id,stop)))
 		for col in STRIDE:
 			var x=c.x*128+(col-1)*STEP
 			var flat=12. if x<0 else 8.
 			var flank=smoothstep(flat,85.,absf(x))
-			if x>0:
-				flank*=smoothstep(0.,60.,maxf(x-60.,gap-46.))
 			var ridge=noise.get_noise_2d(x,north)*41.
 			var folds=noise.get_noise_2d(x*2.35+721,north*2.35)*8.
 			var detail=noise.get_noise_2d(x*6.,north*6.-315)*1.35
@@ -85,9 +69,8 @@ func grid(id:int,c:Vector2i)->PackedFloat32Array:
 			var wet=climate.cover(zone).g
 			var land=flank*((ridge+folds+4.)*(1.-wet*.85)+detail+upland)
 			var clearance=smoothstep(flat,flat+12.,absf(x))
-			if x>0: clearance*=smoothstep(0.,18.,maxf(x-60.,gap-46.))
 			var ground=carve(id,x,north,land,wet,clearance)
-			if absf(x-54.)<26.: ground=lerpf(BASE,ground,smoothstep(6.,26.,absf(x-54.)))
+			if x<0: ground=lerpf(BASE,ground,smoothstep(8.,24.,Route.clearance(x,north)))
 			heights[row*STRIDE+col]=ground
 	if cache.size()>=128: cache.erase(cache.keys()[0])
 	cache[c]=heights
@@ -106,9 +89,6 @@ func height(id:int,x:float,north:float)->float:
 	if u+v<=1.:
 		return h[i]*(1.-u-v)+h[i+1]*u+h[i+STRIDE]*v
 	return h[i+STRIDE+1]*(u+v-1.)+h[i+1]*(1.-v)+h[i+STRIDE]*(1.-u)
-
-func at(g,pos:Vector3)->float:
-	return height(g.stock.data.world_seed,pos.x,g.loco.s.position+Regions.RAMP-pos.z)
 
 func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
 	var h=grid(id,c)

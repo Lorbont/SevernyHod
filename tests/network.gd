@@ -38,7 +38,7 @@ func monitor():
 	var g = game.g
 	var s = g.loco.s
 	if not game.authority:
-		game.move_input.rpc_id(1, Vector2.ZERO, 0.0, 0.0)
+		game.move_input.rpc_id(1, Vector2.ZERO, 0.0, 0.0, false)
 		for id in g.players:
 			if id == game.local_id or not game.people.has(id):
 				continue
@@ -108,18 +108,23 @@ func run(root, args):
 	tree.physics_frame.connect(monitor)
 	if game.authority:
 		var s = g.loco.s
-		var ids = g.players.keys()
-		g.players[ids[0]].pos = Vector3(1.13, 0, 0.0)
-		g.players[ids[1]].pos = Vector3(-1.11, 0, 0.0)
+		var driver = g.players.values().filter(func(player): return player.slot == 0).front()
+		var stoker = g.players.values().filter(func(player): return player.slot == 1).front()
+		var bridge := Vector3(0, 3.26, -5.84)
+		var boiler := Vector3(-1.11, 0, 0)
+		driver.pos = bridge
+		stoker.pos = boiler
 		await pause(1.65)
-		g.players[ids[1]].pos = Vector3(0.65, 0, 0.0)
+		# The second player must be within reach for a genuine lever lock conflict.
+		stoker.pos = bridge + Vector3.LEFT * 0.65
 		await pause(0.6)
-		g.players[ids[1]].pos = Vector3(-1.11, 0, 0.0)
+		stoker.pos = boiler
 		await pause(1.1)
 		s.rail = "snow"
 		s.pressure = 12.0
 		await pause(2.4)
 		check(s.signals == 1, "one whistle")
+		check(s.order==4 and s.reply==4 and s.ack,"telegraph acknowledged")
 		check(s.damper == 80 and s.regulator == 95, "server controls")
 		check(saw_conflict, "same lever conflict")
 		await pause(3.8)
@@ -139,8 +144,11 @@ func run(root, args):
 		var slot = g.players[game.local_id].slot
 		await pause(0.32)
 		if slot == 0:
+			game.seq+=1
+			game.send("begin","telegraph",4)
 			await use_control("reverser", 100, 1.05)
 			await use_control("regulator", 95, 1.57)
+			check(g.loco.s.reply==4 and g.loco.s.ack,"received reply")
 			await use_control("whistle", 0, 0.5)
 			await pause(1)
 			await use_control("sander", 0, 0.66)
@@ -150,6 +158,9 @@ func run(root, args):
 			await pause(4.2)
 		else:
 			await use_control("damper", 42, 0.83)
+			check(g.loco.s.order==4 and not g.loco.s.ack,"received dispatch")
+			game.seq+=1
+			game.send("begin","answer",0)
 			await pause(0.72)
 			await use_control("regulator", -54, 0.18)
 			await pause(0.35)

@@ -2,7 +2,6 @@ extends Node3D
 const Crew = preload("res://src/crew.gd")
 const Cab = preload("res://src/cab.gd")
 const Person = preload("res://src/person.gd")
-const Showcase = preload("res://src/player/showcase.gd")
 const World = preload("res://src/world.gd")
 const Sound = preload("res://src/sound.gd")
 const Hud = preload("res://src/hud.gd")
@@ -21,11 +20,9 @@ var cab
 var world
 var audio
 var hud
-var showcase
-var inventory
 var cam: Camera3D
-var yaw := -0.111
-var pitch := -0.293
+var yaw := 0.0
+var pitch := -0.325
 var first := false
 var exterior := false
 var zoom := false
@@ -38,6 +35,9 @@ var wanted_delta := 0.0
 var movement := Vector2.ZERO
 var menu := false
 var help := false
+var chart := false
+var order_index := 0
+var fire_zone := -1
 var connected := true
 var test_mode := false
 var graphics := true
@@ -48,24 +48,25 @@ var last_frame_time := -1.0
 var config_ready := true
 var runner
 var quitting := false
-var stock_revision := -1
-var stock_seq := 0
 var journal
 var save_elapsed := 0.0
 var sensitivity:=1.0
+var prefs=ConfigFile.new()
+const Options=preload("res://src/options.gd")
 
 
 func _ready():
 	var args = OS.get_cmdline_user_args()
+	if "--capture" in args or "--titlecheck" in args:
+		get_tree().root.set_flag(Window.FLAG_NO_FOCUS, true)
 	var options=get_tree().root.get_meta("departure",{})
 	get_tree().root.set_meta("departure",{})
-	var prefs=ConfigFile.new()
 	prefs.load("user://preferences.cfg")
 	sensitivity=0.25+1.5*prefs.get_value("game","sens",0.5)
 	dedicated = "--server" in args
 	graphics = DisplayServer.get_name() != "headless" and not dedicated
 	test_mode = "--verify" in args
-	capture_mode = capture_mode or test_mode or "--titlecheck" in args or "--capture" in args or "--warehouse" in args or "--fieldtest" in args or "--battlecheck" in args
+	capture_mode = capture_mode or test_mode or "--titlecheck" in args or "--capture" in args
 	multiplayer.peer_connected.connect(peer_joined)
 	multiplayer.peer_disconnected.connect(peer_left)
 	multiplayer.connected_to_server.connect(on_connected)
@@ -77,7 +78,7 @@ func _ready():
 		g.join(1)
 	var slot := "server_regions" if dedicated else "host_regions"
 	slot=options.get("slot",slot)
-	var persist:bool = (graphics or dedicated) and not test_mode and not capture_mode and not "--nosave" in args and not options.has("join")
+	var persist:bool = (graphics or dedicated) and not test_mode and (not capture_mode or "--titlecheck" in args) and not "--nosave" in args and not options.has("join")
 	for arg in args:
 		if arg.begins_with("--join="):
 			persist=false
@@ -89,14 +90,13 @@ func _ready():
 			yaw=g.players[1].yaw
 			pitch=g.players[1].pitch
 		print("WORLD ",journal.path," ",journal.status," time=",g.time)
-		if options.get("starter",false) and journal.enabled and journal.status=="":
-			g.battle.kit(g.stock,1)
-			g.stock.Vest.kit(g.stock,1)
-			g.battle.Blade.kit(g.stock,1)
-			g.players[1].pos=Vector3(0.55,0,22.58)
-			yaw=-PI/2
-			pitch=-0.42
-	if graphics or (test_mode and not dedicated and not "--supply" in args):
+	if (options.get("cold",false) or "--cold" in args) and (not journal or journal.status=="") and not options.has("join"):
+		g.cold_start()
+		if not dedicated:
+			pitch=g.players[1].pitch
+			first=true
+	order_index=g.loco.s.order
+	if graphics or (test_mode and not dedicated):
 		cab = Cab.new()
 		add_child(cab)
 		cab.build(g)
@@ -108,14 +108,11 @@ func _ready():
 		cam = Camera3D.new()
 		add_child(cam)
 		cam.near = 0.034
-		cam.far = 340
+		apply_options()
 		cam.current = true
 		hud = Hud.new()
 		add_child(hud)
 		hud.build(self)
-		inventory = preload("res://src/inventory.gd").new()
-		add_child(inventory)
-		inventory.build(self)
 		audio = Sound.new()
 		add_child(audio)
 		audio.build(g)
@@ -134,19 +131,10 @@ func _ready():
 		if arg.begins_with("--join="):
 			join_game(arg.trim_prefix("--join="))
 	if test_mode:
-		runner = load("res://tests/battle_net.gd" if "--combat" in args else ("res://tests/supply_net.gd" if "--supply" in args else "res://tests/network.gd")).new()
+		runner = load("res://tests/network.gd").new()
 		runner.run(self, args)
 	if "--capture" in args:
 		runner = load("res://tests/capture.gd").new()
-		runner.run(self)
-	if "--warehouse" in args:
-		runner = load("res://tests/warehouse.gd").new()
-		runner.run(self)
-	if "--fieldtest" in args and graphics:
-		runner = load("res://tests/field_capture.gd").new()
-		runner.run(self)
-	if "--battlecheck" in args and graphics:
-		runner=load("res://tests/battle_capture.gd").new()
 		runner.run(self)
 
 
@@ -154,8 +142,7 @@ func peer_joined(id):
 	if not authority:
 		return
 	g.join(id)
-	send_config.rpc_id(id, g.loco.c, g.stock.cfg)
-	warehouse.rpc_id(id,g.stock.data)
+	send_config.rpc_id(id, g.loco.c)
 	full_state.rpc_id(id, g.snapshot())
 	message("Игрок присоединился")
 
@@ -220,46 +207,20 @@ func on_lost():
 	held = ""
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	if graphics:
-		close_showcase()
-		inventory.hide()
 		set_menu(true)
 	message("Связь потеряна. Можно подключиться повторно.")
 
 
 @rpc("authority", "call_remote", "reliable")
-func send_config(config: Dictionary, production: Dictionary):
+func send_config(config: Dictionary):
 	var changed: bool = g.loco.c != config
 	g.loco.c = config
-	g.stock.setup(production)
 	if changed and cab:
 		cab.queue_free()
 		cab = Cab.new()
 		add_child(cab)
 		cab.build(g)
 	config_ready = true
-
-
-@rpc("authority","call_remote","reliable")
-func warehouse(state: Dictionary):
-	g.stock.data = state
-	g.rebuild()
-
-
-@rpc("any_peer","call_remote","reliable")
-func inventory_action(serial: int, op: String, keyname: String, number: int, recipe: String, n: int, cell: int, rot: bool, peer: int, version: int):
-	if authority and op.length() < 24 and keyname.length() < 40 and recipe.length() < 32:
-		g.stock.command(g,multiplayer.get_remote_sender_id(),serial,op,keyname,number,recipe,n,cell,rot,peer,version)
-
-
-func order(op: String, target := "", number := 0, recipe := "", n := 1, cell := -1, rot := false, peer := 0) -> bool:
-	if not connected:
-		return false
-	stock_seq += 1
-	var ver: int = g.stock.data.jobs.get(target,{}).get("v",0)
-	if authority:
-		return g.stock.command(g,local_id,stock_seq,op,target,number,recipe,n,cell,rot,peer,ver)
-	inventory_action.rpc_id(1,stock_seq,op,target,number,recipe,n,cell,rot,peer,ver)
-	return true
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -277,13 +238,17 @@ func receive_snapshot(data: Array):
 		return
 	last_frame_time = data[5]
 	g.apply(data)
+	if packets_received==0 and g.players.has(local_id):
+		yaw=g.players[local_id].yaw
+		pitch=g.players[local_id].pitch
+		order_index=g.loco.s.order
 	packets_received += 1
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
-func move_input(vec: Vector2, angle: float, tilt: float):
+func move_input(vec: Vector2, angle: float, tilt: float, sprint:bool):
 	if authority:
-		g.walk(multiplayer.get_remote_sender_id(), vec, angle, tilt)
+		g.walk(multiplayer.get_remote_sender_id(), vec, angle, tilt,sprint)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -297,11 +262,15 @@ func accept_action(id, op, key, serial, value):
 		return
 	match op:
 		"begin":
-			g.start(id, key, int(clampf(value, 0, 2)), serial)
+			g.start(id, key, int(clampf(value, 0, 13)), serial)
 		"change":
 			g.adjust(id, serial, value)
 		"end":
 			g.release(id, serial)
+		"switch":
+			g.Rail.toggle(g,id)
+		"climb":
+			Crew.Ark.climb(g,id)
 		"drop":
 			if g.players[id].use == "":
 				g.drop(id)
@@ -356,8 +325,7 @@ func _physics_process(dt):
 			graphics
 			and not menu
 			and not help
-			and not showcase
-			and not inventory.visible
+			and not chart
 			and not exterior
 			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		):
@@ -370,9 +338,9 @@ func _physics_process(dt):
 					(float(key(KEY_UP)) - float(key(KEY_DOWN))) * dt * (12 if key(KEY_SHIFT) else 55)
 				)
 		if authority:
-			g.walk(1, movement, yaw, pitch)
+			g.walk(1, movement, yaw, pitch,key(KEY_SHIFT))
 		elif packet_tick % 2 == 0:
-			move_input.rpc_id(1, movement, yaw, pitch)
+			move_input.rpc_id(1, movement, yaw, pitch,key(KEY_SHIFT))
 		if absf(wanted_delta) > 0.001:
 			send("change", "", wanted_delta)
 			wanted_delta = 0.0
@@ -382,12 +350,6 @@ func _physics_process(dt):
 			save_elapsed+=dt
 			if save_elapsed>=30:
 				save_world(false)
-		if online and stock_revision != g.stock.data.revision:
-			stock_revision = g.stock.data.revision
-			for client in multiplayer.get_peers():
-				var connection = multiplayer.multiplayer_peer.get_peer(client)
-				if connection and connection.get_state()==ENetPacketPeer.STATE_CONNECTED:
-					warehouse.rpc_id(client,g.stock.data)
 		if online and packet_tick % 3 == 0 and multiplayer.get_peers().size() > 0:
 			var packet := var_to_bytes(g.snapshot()).compress(FileAccess.COMPRESSION_DEFLATE)
 			for client in multiplayer.get_peers():
@@ -401,59 +363,55 @@ func key(code):
 	return Input.is_physical_key_pressed(code)
 
 
+func apply_options():
+	Options.audio(prefs)
+	var metres=Options.distance(Options.get_amount(prefs,"distance"))
+	cam.far=metres
+	world.view_radius=int(metres/128.)
+	world.next_refresh=0.
+
 func set_menu(value):
 	menu = value
+	chart = false
 	help = false
 	stop_grab()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if value or capture_mode else Input.MOUSE_MODE_CAPTURED
 	hud.show_menu(value)
 
 
-func fight(op):
+func open_chart():
+	stop_grab()
+	zoom = false
+	chart = true
+
+func post_control(k:String):
+	if not g.at_post(local_id,k):
+		message("Подойдите к пульту в рубке" if k in ["purge","telegraph"] else "Подойдите к топке")
+		return
+	stop_grab()
 	seq+=1
-	if authority:
-		g.walk(local_id,movement,yaw,pitch)
-		return g.battle.command(g,local_id,op,seq)
-	combat_input.rpc_id(1,op,seq,yaw,pitch)
-	return true
-
-
-@rpc("any_peer","call_remote","reliable")
-func combat_input(op:String,serial:int,angle:float,tilt:float):
-	var id=multiplayer.get_remote_sender_id()
-	if authority and g.players.has(id) and is_finite(angle) and is_finite(tilt) and op.length()<20 and serial>g.last_command[id]:
-		g.walk(id,g.players[id].move,angle,tilt)
-		g.battle.command(g,id,op,serial)
-
+	send("begin",k,order_index if k=="telegraph" else 0)
 
 func grab(button, mode := 0):
+	if focus == "rail_plan":
+		open_chart()
+		return
 	if focus == "" or focus in Crew.READ_ONLY or not g.reachable(local_id, focus):
 		return
 	if held != "":
 		stop_grab()
-	if g.stock.data.sites.has(focus):
-		var site = g.stock.data.sites[focus]
-		if site.kind=="ramp":
-			order("stow" if g.stock.data.deployed else "deploy",focus)
-		elif site.kind=="ground":
-			var pile = g.stock.data.bins[focus][0]
-			order("fetch",focus,pile.id,"",pile.n)
-		else:
-			inventory.open(focus)
-		return
 	seq += 1
 	held = focus
 	source_button = button
 	waiting = 0.22
+	if focus=="fire": mode=1+fire_zone+(7 if button==4 else 0)
+	if focus=="telegraph": mode=order_index
 	send("begin", focus, mode)
-	if focus in ["door", "whistle", "bucket"]:
+	if focus in Crew.INSTANT:
 		held = ""
 
 
 func stop_grab():
-	if connected and g.players.has(local_id):
-		var b=g.players[local_id].fight
-		if b.action=="wind" or b.aim: fight("cancel")
 	if held != "":
 		if absf(wanted_delta) > 0:
 			send("change", "", wanted_delta)
@@ -523,33 +481,23 @@ func shutdown():
 	get_tree().quit()
 
 
-func close_showcase():
-	if showcase:
-		showcase.queue_free()
-		showcase = null
-		hud.show()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if capture_mode else Input.MOUSE_MODE_CAPTURED
-
-
 func _input(e):
 	if not graphics or not hud or capture_mode:
 		return
 	if e is InputEventKey and not e.echo and e.pressed and e.physical_keycode==KEY_F5:
 		save_world()
 		return
-	if inventory.visible:
-		inventory.handle(e)
-		get_viewport().set_input_as_handled()
-		return
-	if showcase:
-		if e is InputEventKey and not e.echo and e.pressed and e.physical_keycode in [KEY_ESCAPE, KEY_F3]:
-			close_showcase()
-		else:
-			showcase.control(e)
-		get_viewport().set_input_as_handled()
+	if chart:
+		if e is InputEventKey and e.pressed and not e.echo:
+			if e.physical_keycode in [KEY_M, KEY_ESCAPE, KEY_E]:
+				chart = false
+			elif e.physical_keycode == KEY_J:
+				send("switch")
 		return
 	if e is InputEventKey and not e.echo and e.pressed and e.keycode == KEY_ESCAPE:
-		if help:
+		if menu and hud.options_panel.visible:
+			hud.settings_page(false)
+		elif help:
 			help = false
 		else:
 			set_menu(not menu)
@@ -559,28 +507,35 @@ func _input(e):
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
 		match e.physical_keycode:
-			KEY_J: order("switch")
-			KEY_K: order("dig")
-			KEY_I, KEY_TAB:
-				if not help and not exterior and g.players.has(local_id):
-					inventory.open("")
+			KEY_M:
+				if not help and g.players.has(local_id):
+					open_chart()
 				return
+			KEY_P,KEY_T,KEY_Y,KEY_R:
+				if help or exterior or not g.players.has(local_id): return
+				match e.physical_keycode:
+					KEY_P: post_control("purge")
+					KEY_R: post_control("ignite")
+					KEY_T:
+						if g.at_post(local_id,"telegraph"):
+							order_index=posmod(order_index+(-1 if e.shift_pressed else 1),Crew.ORDERS.size())
+						else: message("Приказ выбирают в рубке")
+					KEY_Y: post_control("answer" if g.at_post(local_id,"answer") else "telegraph")
+				return
+			KEY_B:
+				if not help and not exterior and held=="":
+					if g.reachable(local_id,"headlight"):
+						seq+=1
+						send("begin","headlight",0)
+					else: message("Прожектор включается с пульта в рубке")
+				return
+			KEY_L: send("climb")
+			KEY_J: send("switch")
 			KEY_F1:
 				stop_grab()
 				help = not help
 			KEY_F2:
 				set_menu(true)
-			KEY_F3:
-				if not g.players.has(local_id):
-					return
-				stop_grab()
-				help = false
-				showcase = Showcase.new()
-				add_child(showcase)
-				showcase.build(g.players[local_id].slot)
-				hud.hide()
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				return
 			KEY_V:
 				first = not first
 				exterior = false
@@ -612,30 +567,7 @@ func _input(e):
 			pitch = clampf(pitch - e.relative.y * sens, -1.34, 1.21)
 	if exterior:
 		return
-	var hand:String=g.players[local_id].fight.hand if g.players.has(local_id) else ""
-	if e is InputEventKey and not e.echo and e.pressed and held=="":
-		if e.physical_keycode==KEY_H:
-			fight("link")
-			return
-		if e.physical_keycode in [KEY_1,KEY_2,KEY_3] and focus!="whistle":
-			fight("hammer" if e.physical_keycode==KEY_1 else ("katana" if e.physical_keycode==KEY_3 else "carbine"))
-			return
-		if hand!="":
-			match e.physical_keycode:
-				KEY_Q: fight("holster")
-				KEY_R: fight("reload" if hand=="carbine" else "exchange")
-				KEY_F: fight("inspect")
-				KEY_X: fight("exchange")
-			if e.physical_keycode!=KEY_E: return
 	if e is InputEventMouseButton:
-		if hand!="":
-			if e.button_index==MOUSE_BUTTON_LEFT and e.pressed: fight("attack")
-			if e.button_index==MOUSE_BUTTON_RIGHT:
-				if hand in ["hammer","katana"]:
-					fight("wind" if e.pressed else "release")
-				else:
-					fight("aim" if e.pressed else "lower")
-			return
 		if e.button_index == MOUSE_BUTTON_RIGHT:
 			zoom = e.pressed
 		if e.button_index == MOUSE_BUTTON_LEFT:
@@ -652,16 +584,19 @@ func _input(e):
 				(1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1) * (1 if key(KEY_SHIFT) else 3)
 			)
 	if e is InputEventKey and not e.echo:
+		if e.pressed and held=="" and e.physical_keycode>=KEY_0 and e.physical_keycode<=KEY_6 and g.at_post(local_id,"ignite"):
+			fire_zone=e.physical_keycode-KEY_1
+			return
+		if e.physical_keycode == KEY_F:
+			if e.pressed and focus=="fire": grab(4)
+			elif not e.pressed and source_button==4: stop_grab()
 		if e.physical_keycode == KEY_E:
 			if e.pressed:
 				grab(2)
 			elif source_button == 2:
 				stop_grab()
 		if e.pressed and e.physical_keycode == KEY_G:
-			if g.stock.data.carried.has(local_id):
-				order("place")
-			else:
-				send("drop")
+			send("drop")
 		if e.pressed and focus == "whistle" and e.physical_keycode in [KEY_1, KEY_2, KEY_3]:
 			grab(3, e.physical_keycode - KEY_1)
 
@@ -669,49 +604,23 @@ func _input(e):
 func camera_pose(p, dt):
 	var eye: Vector3 = p.pos + Vector3.UP * 1.638
 	cam.rotation = Vector3(pitch, yaw, 0)
-	var pov:bool=first or zoom or held in Crew.ANALOG or p.fight.aim
-	if not g.stock.field.offboard(p.pos) and p.pos.z > 3.78 and p.pos.z < 27.4 and absf(sin(yaw))>0.67:
+	var pov:bool=first or zoom or held in Crew.ANALOG
+	if p.pos.z > 3.78 and p.pos.z < 27.4 and absf(sin(yaw))>0.67:
 		pov=true
-	var goal_fov := 46.0 if p.fight.aim else (51.0 if zoom else 72.0)
+	var goal_fov := 51.0 if zoom else 72.0
 	cam.fov = lerpf(cam.fov, goal_fov, 1 - exp(-dt * 12))
-	if p.pos.y< -15:
-		cam.position=eye
-		return true
+	if not exterior and (p.pos.y>.001 or absf(p.pos.x)>1.72): pov=true
 	if exterior:
-		cam.position = p.pos + Vector3(0, 4.0, 12.5).rotated(Vector3.UP, yaw + 1.18)
+		cam.position = p.pos + Vector3(0, 6.4, 19.5).rotated(Vector3.UP, yaw + 1.18)
 		cam.position.y += pitch * 4
-		cam.look_at(p.pos + Vector3(0, 0.48, -2.3))
+		cam.look_at(p.pos + Vector3(0, 1.65, -2.3))
 		return false
 	if pov:
 		cam.position = eye + (-cam.basis.z) * 0.064
-		if p.fight.hand=="carbine":
-			cam.position=eye+Vector3.DOWN*0.053
 		if held in Crew.ANALOG:
-			cam.look_at(g.points.injector if held == "injector" else cab.aim(held), Vector3.UP)
+			cam.look_at(g.points[held] if held in ["injector","generator","pump","compressor"] else cab.aim(held), Vector3.UP)
 		return true
 	var boom: Vector3 = Vector3(0.54, 0.398, 1.59).rotated(Vector3.UP, yaw)
-	if g.stock.field.offboard(p.pos):
-		boom=Vector3(0.49,0.42,2.42).rotated(Vector3.UP,yaw)
-		boom.y+=sin(-pitch)*1.32
-		if p.fight.hand=="carbine":
-			boom=cam.basis*Vector3(0.43,0.17,2.15)
-		cam.position=eye+boom
-		var stop=g.stock.data.stop
-		var post:=Vector3(9,-0.52,23.65+g.loco.s.position-g.stock.field.Regions.station(g.stock.data.world_seed,stop)-2.61*(1 if stop%2==0 else -1))
-		var screen_block=AABB(post-Vector3(0.18,1.42,1.38),Vector3(0.36,2.84,2.76))
-		var collision=screen_block.intersects_segment(eye,cam.position)
-		if collision!=null:
-			cam.position=eye.lerp(collision,0.82)
-			if cam.position.distance_to(eye)<0.89:
-				cam.position=eye
-				return true
-		cam.position.y=maxf(cam.position.y,maxf(g.stock.field.terrain.WATER,g.stock.field.terrain.at(g,cam.position))+.24)
-		if p.fight.hand=="carbine":
-			cam.look_at(eye+Vector3.DOWN*0.053+g.battle.direction(p)*14.0)
-		if absf(cam.position.x)<2.11 and cam.position.z> -10 and cam.position.z<4+g.loco.s.cars.size()*8:
-			cam.position=eye
-			return true
-		return false
 	if p.pos.z > 3.78 and p.pos.z < 27.4:
 		boom=Vector3(0.346,0.31,1.21).rotated(Vector3.UP,yaw)
 	boom.y += sin(-pitch) * 0.477
@@ -738,35 +647,37 @@ func camera_pose(p, dt):
 
 
 func select_focus():
-	if exterior or menu or help or inventory.visible:
+	if exterior or menu or help or chart:
 		return ""
-	var armed:bool=g.players[local_id].fight.hand!=""
 	if held != "":
 		return held
+	if Hud.Chart.at_table(g.players[local_id].pos):
+		var ray:Vector3 = -cam.basis.z
+		if ray.y < -.05:
+			var pt:Vector3 = cam.position + ray*((4.127-cam.position.y)/ray.y)
+			if absf(absf(pt.x)-1.61)<.43 and absf(pt.z-5.71)<1.12:
+				return "rail_plan"
 	var best := ""
 	var best_angle := 0.119
 	for k in g.points:
-		if armed and not k.begins_with("emergency"):
-			continue
 		if (
 			k == "valve"
 			or (k == "bucket" and g.bucket.owner != 0)
 			or (k == "fire" and g.loco.s.door < 0.99)
 		):
 			continue
+		var at:Vector3=g.players[local_id].pos
+		if Crew.POINTS.has(k) and (Crew.POINTS[k].y>=Crew.Ark.U)!=(at.y>=3.): continue
+		if at.y>=3. and not g.reachable(local_id,k) and not g.at_post(local_id,k): continue
 		var point: Vector3 = cab.aim(k)
 		var d := point - cam.position
 		if d.length() > 5.45 or d.length() < 0.061:
 			continue
 		var angle := (-cam.basis.z).angle_to(d)
-		if k == "injector":
-			angle = minf(angle, (-cam.basis.z).angle_to(g.points.injector - cam.position))
+		if k in ["injector","generator","pump","compressor"]:
+			angle = minf(angle, (-cam.basis.z).angle_to(g.points[k] - cam.position))
 		if k == "door" and g.loco.s.door < 0.2:
 			angle = minf(angle, (-cam.basis.z).angle_to(Vector3(0, 0.9, -0.97) - cam.position))
-		if g.stock.data.sites.has(k):
-			var site = g.stock.data.sites[k]
-			var allowance: float = 0.32 if site.kind in ["station","rack","salvage","pack","ramp"] else 0.135
-			angle=maxf(0,angle-atan(allowance/d.length()))+0.006*d.length()
 		if angle < best_angle:
 			best_angle = angle
 			best = k
@@ -784,10 +695,9 @@ func _process(dt):
 	if waiting <= 0 and held != "" and p.use != held:
 		held = ""
 	var pov = camera_pose(p, dt) if graphics else false
-	cab.factory.observer_id=local_id
 	cab.update(g, dt)
 	if graphics:
-		world.tool(self)
+		world.follow(self)
 		world.update(g, dt)
 	for id in g.players:
 		if not people.has(id):

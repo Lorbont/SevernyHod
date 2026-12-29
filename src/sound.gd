@@ -25,7 +25,6 @@ func sample(kind: String, sec: float, repeat: bool):
 	var filter := 0.0
 	for i in n:
 		var t := float(i) / RATE
-		var u := float(i) / n
 		var white := rng.randf_range(-1, 1)
 		filter = lerpf(filter, white, 0.158)
 		var pulse := sin(TAU * 2 * t)
@@ -49,6 +48,11 @@ func sample(kind: String, sec: float, repeat: bool):
 				v = 0.25 * sin(TAU * 825 * t + 3.1 * pulse) + 0.17 * sin(TAU * 1327 * t) + filter
 			"alarm", "emergency":
 				v = (0.54 * sin(TAU * 565 * t) + 0.29 * sin(TAU * 846 * t)) * float(fmod(t, 0.31) < 0.173)
+			"dispatch","confirm":
+				var ring_age:=fmod(t,.25) if kind=="dispatch" else t
+				v=(.55*sin(TAU*852*ring_age)+.25*sin(TAU*1382*ring_age))*exp(-14*ring_age)
+			"generator":
+				v=.24*sin(TAU*t*81)+.13*sin(TAU*t*162)+.1*filter
 			"bell":
 				v = (0.7 * sin(TAU * 1140 * t) + 0.26 * sin(TAU * 1698 * t)) * exp(-5 * t)
 			"coal":
@@ -57,18 +61,6 @@ func sample(kind: String, sec: float, repeat: bool):
 				v = filter + 0.18 * sin(563 * t + 12 * sin(63 * t)) + 0.61 * sin(t * 764) * exp(-14 * t)
 			"impact":
 				v = (filter * 2 + sin(t * 296)) * exp(-6 * t)
-			"dry","latch":
-				v=(filter+0.36*sin(t*4000))*(exp(-t*100)+exp(-absf(t-0.16)*100))
-			"swing","prime":
-				v=(filter*1.65+0.12*white)*sin(PI*u)*sin(PI*u)
-			"shot","burst":
-				v=(1.34*filter+0.44*white+0.48*sin(t*(714-509*t)))*exp(-9*t)
-			"spindle":
-				v = 0.48*filter + 0.29*sin(TAU*t*97) + 0.14*sin(TAU*t*194 + 0.32*sin(TAU*t*4))
-			"seam":
-				v = (0.32*sin(TAU*t*88)+white*0.68)*exp(-45*fmod(t,0.125))
-			"hammer":
-				v = (0.55*sin(TAU*t*523)+0.25*sin(TAU*t*917)+filter)*exp(-12*t)
 			_:
 				v = (white * 0.37 + 0.69 * sin(t * 1473) + 0.42 * sin(t * 415)) * exp(-32 * t)
 		var fade := minf(1, minf(i, n - 1 - i) / 86.0)
@@ -86,6 +78,7 @@ func sample(kind: String, sec: float, repeat: bool):
 func emitter(kind, pos, radius = 14.0):
 	var a := AudioStreamPlayer3D.new()
 	add_child(a)
+	a.bus="Machinery"
 	a.position = pos
 	a.stream = bank[kind]
 	a.max_distance = radius
@@ -97,10 +90,10 @@ func emitter(kind, pos, radius = 14.0):
 func build(g):
 	crew = g
 	rng.seed = 83
-	for kind in ["whistle", "chuff", "hiss", "flame", "slip","spindle","hammer","seam"]:
+	for kind in ["whistle", "chuff", "hiss", "flame", "slip", "generator"]:
 		sample(kind, 1.0, true)
-	for kind in ["click", "impact", "bell", "alarm", "emergency", "hinge", "coal","dry","latch","swing","prime","shot","burst"]:
-		sample(kind, {"click": 0.16, "emergency": 1.5, "alarm": 0.9}.get(kind, 0.54), false)
+	for kind in ["click", "impact", "bell","dispatch","confirm", "alarm", "emergency", "hinge", "coal"]:
+		sample(kind, {"dispatch":.49,"confirm":.38,"click": 0.16, "emergency": 1.5, "alarm": 0.9}.get(kind, 0.54), false)
 	for item in [
 		["whistle", "whistle", Vector3(0, 3.8, -3.7)],
 		["flame", "flame", g.points.fire],
@@ -109,19 +102,17 @@ func build(g):
 		["slip", "slip", Vector3(0, -1, -4)],
 		["pump", "hiss", g.points.injector],
 		["air", "hiss", g.points.brake],
-		["sand", "hiss", g.points.sander]
+		["sand", "hiss", g.points.sander],
+		["leak","hiss",g.points.repair],
+		["purge","hiss",Vector3(0,0,-6.5)],
+		["generator","generator",g.points.generator],
+		["compressor","chuff",g.points.compressor]
 	]:
 		var a = emitter(item[1], item[2], 38)
 		a.volume_db = -80
 		a.play()
 		loops[item[0]] = a
 	loops.whistle.unit_size = 32
-	var sounds={"smelter":"flame","lathe":"spindle","forge":"hammer","woodshop":"chuff","sewing":"seam","assembly":"seam","armory":"hammer","steam":"hiss"}
-	for k in g.stock.cfg.stations:
-		var source=emitter(sounds[k],g.stock.data.sites[k].pos,11)
-		source.volume_db=-80
-		source.pitch_scale=1.27 if k=="forge" else (0.64 if k=="assembly" else 1.0)
-		loops[k]=source
 
 
 func effect(kind, source):
@@ -132,10 +123,9 @@ func effect(kind, source):
 	if kind == "hiss":
 		return
 	var at:Vector3=crew.points.get(source,Vector3.ZERO)
-	if source.begins_with("actor"):
-		var id=source.trim_prefix("actor").to_int()
-		if crew.players.has(id): at=crew.players[id].pos+Vector3.UP*1.24
 	var a = emitter(kind, at, 77)
+	if kind in ["dispatch","confirm"]: a.unit_size=8.
+	a.bus="Effects"
 	a.volume_db = -6 if kind != "click" else -11
 	a.pitch_scale = rng.randf_range(0.94, 1.06)
 	a.finished.connect(a.queue_free)
@@ -152,14 +142,6 @@ func update(dt):
 		return
 	clock += dt
 	var s = crew.loco.s
-	for k in crew.stock.data.jobs:
-		var working: bool=crew.stock.data.jobs[k].phase=="running"
-		var source=loops[k]
-		if working and not source.playing:
-			source.play()
-		if not working and source.playing and source.volume_db< -60:
-			source.stop()
-		volume(k,0.3 if working else 0.0,dt)
 	loops.whistle.max_distance = (
 		crew.loco.c.audiblePlayerM * (crew.loco.c.indoorRangeFactor if s.tunnel else 1)
 	)
@@ -168,7 +150,11 @@ func update(dt):
 	volume("steam", 0.79 * float(s.relief) + 0.033 * s.regulator / 100, dt)
 	volume("slip", 0.52 * float(s.slip), dt)
 	volume("sand", 0.19 * float(s.sanding), dt)
-	volume("pump", 0.15 * s.flow / 180, dt)
+	volume("pump", 0.15 * s.flow / crew.loco.c.injectorLMin, dt)
+	volume("generator",s.voltage*.0018,dt)
+	volume("compressor",.13*minf(1.,s.pressure/8.)*s.compressor*.01 if s.air<99.9 else 0.,dt)
+	volume("leak",.52*minf(1.,s.pressure/8.) if s.leak and not s.bypass else 0.,dt)
+	volume("purge",.43*minf(1.,s.pressure/8.) if s.purge else 0.,dt)
 	volume(
 		"air",
 		(

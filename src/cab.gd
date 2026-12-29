@@ -4,7 +4,7 @@ var frame
 var pivots := {}
 var handles := {}
 var needles := {}
-var flames := []
+var instruments
 var fire_light
 var water
 var door
@@ -31,6 +31,9 @@ var rng := RandomNumberGenerator.new()
 var clock := 0.0
 var points := {}
 var factory
+var ark
+var signals={}
+var headlight_knob
 
 
 func build(g):
@@ -64,16 +67,11 @@ func shell():
 		box(frame, Vector3(0, 3.092, -1.89 + i * 0.9), Vector3(4.24, 0.1, 0.092), PAINT)
 	for side in [-1, 1]:
 		var x = side * 2.08
-		box(frame, Vector3(x, 0.53, 0.84), Vector3(0.11, 1.1, 5.94), TEAL)
-		for y in [0.12, 1.08, 2.93]:
-			box(frame, Vector3(x, y, 0.84), Vector3(0.195, 0.105, 5.92), BRASS if y == 1.08 else PAINT)
-		for z in [-1.98, -0.08, 1.85, 3.66]:
-			box(frame, Vector3(x, 2, z), Vector3(0.16, 2.15, 0.15), TEAL)
-			box(frame, Vector3(x - side * 0.081, 2, z), Vector3(0.024, 2.14, 0.043), BRASS)
-		for i in 19:
-			cyl(frame, Vector3(x - side * 0.063, 0.96, i * 0.31 - 1.94), 0.024, 0.042, RIM, XAX, 8)
-		for y in [0.26, 0.66]:
-			rod(frame, Vector3(x * 0.95, y, -1.92), Vector3(x * 0.95, y, 2.64), 0.035, COPPER)
+		for segment in [[-.47,3.04],[3.,1.24]]:
+			box(frame,Vector3(x,.53,segment[0]),Vector3(.11,1.1,segment[1]),IRON)
+			box(frame,Vector3(x,1.08,segment[0]),Vector3(.17,.09,segment[1]),BRASS)
+		for z in [-1.98,-.08,1.04,2.38,3.6]:
+			box(frame,Vector3(x,2.,z),Vector3(.14,2.2,.12),IRON)
 		box(frame, Vector3(side * 1.57, 0.68, -2.01), Vector3(1.0, 1.4, 0.16), TEAL)
 		for y in [1.42, 2.91]:
 			box(frame, Vector3(side * 1.53, y, -2.01), Vector3(1.16, 0.092, 0.18), BRASS)
@@ -157,10 +155,10 @@ func dial(key, title, limit, r, step, warn = -1, good = -1):
 
 
 func backhead(c):
-	dial("pressure", "БАР", 20.0, 0.291, 2, 16, 12)
-	dial("temperature", "°C", 300, 0.176, 50, 250, 180)
+	dial("pressure", "БАР", 20.0, 0.232, 2, 16, 12)
+	dial("temperature", "°C", 300, 0.266, 50, 250, 180)
 	dial("pipe", "БАР • ТМ", 6, 0.175, 1, 6, 5)
-	dial("speed", "КМ/Ч", c.maxKmh, 0.205, 10, 75)
+	dial("speed", "КМ/Ч", c.maxKmh, 0.232, 10, 75)
 	dial("tank", "ВОДА • Л", c.tankL, 0.18, c.tankL / 4)
 	dial("coal", "УГОЛЬ • КГ", c.tenderKg, 0.173, c.tenderKg / 3)
 	dial("fuel", "ТОПКА • КГ", c.fireboxKg, 0.142, c.fireboxKg / 3)
@@ -200,7 +198,21 @@ func backhead(c):
 	lamp_glass = ball(self, Vector3(0.53, 1.59, -1.23), Vector3(0.14, 0.16, 0.11), RED)
 	alarm = lamp(self, Vector3(0.53, 1.6, -0.96), "ff3716", 0, 1.3)
 	plaque(frame, Vector3(0.55, 1.43, -1.22), "ТРЕВОГА", 0.337)
-	plaque(frame, Vector3(0, 2.53, -1.13), "С Е В Е Р   •   0 4", 0.91)
+	plaque(frame, Vector3(0, 2.53, -1.13), "КОТЕЛЬНАЯ    /    04", 0.91)
+	# The space vacated by the driver's desk now carries the feed and return pipes.
+	for i in 3:
+		var x=1.09+i*.28
+		var h=1.91-i*.25
+		pipe(frame,[Vector3(x,.08,-1.13),Vector3(x,h,-1.13),Vector3(1.95,h,-1.13),Vector3(1.95,h,.94)],.045,COPPER if i!=1 else RIM)
+		for y in [.34,.95,1.3]:
+			cyl(frame,Vector3(x,y,-1.13),.082,.071,BRASS,Vector3.ZERO,10)
+		for z in [-.79,.3,.85]:
+			cyl(frame,Vector3(1.95,h,z),.066,.072,BRASS,ZAX,10)
+	for side in [-1,1]:
+		var signboard=plaque(frame,Vector3(1.99*side,2.52,1.71),"РУБКА   ↑",.71,Vector3(0,-side*PI/2,0))
+		signboard.scale=Vector3.ONE*1.48
+		box(frame,Vector3(side*2.08,2.58,1.71),Vector3(.1,.86,1.37),IRON)
+		box(frame,Vector3(side*2.02,2.33,1.71),Vector3(.08,.035,1.25),mat("efab4b",0.,1.4))
 
 
 func firebox():
@@ -210,26 +222,9 @@ func firebox():
 	for side in [-1, 1]:
 		box(frame, p + Vector3(side * 0.507, 0, 0), Vector3(0.07, 0.72, 0.085), RIM)
 		box(frame, p + Vector3(0, side * 0.337, 0), Vector3(1.051, 0.067, 0.085), RIM)
-	for i in 20:
-		var x = rng.randf_range(-0.4, 0.4)
-		var f = ball(
-			self,
-			p + Vector3(x, -0.145, 0.025),
-			Vector3(0.1, 0.25, 0.055),
-			mat(["ff4c11", "ff9b0c", "ffcf52"][i % 3], 0, 1.8)
-		)
-		f.rotation.z = rng.randf_range(-0.42, 0.42)
-		flames.append(f)
-	for i in 26:
-		cyl(
-			frame,
-			p + Vector3(rng.randf_range(-0.39, 0.39), rng.randf_range(-0.26, -0.171), 0.049),
-			0.067,
-			0.078,
-			"3b241d" if i % 2 == 0 else BLACK,
-			Vector3(0.65, i, 1.1),
-			5
-		)
+	instruments=preload("res://src/crew_instruments.gd").new()
+	add_child(instruments)
+	instruments.setup(p)
 	fire_light = lamp(self, p + Vector3.BACK * 0.47, "ff5d13", 0, 3.1)
 	door = group(self, p + Vector3(-0.536, 0, 0.095), "Firebox door")
 	box(door, Vector3(0.536, 0, 0.016), Vector3(1.082, 0.755, 0.1), BLACK)
@@ -292,7 +287,12 @@ func lever(k, title, col, length, side := false):
 			GOLD if i % 5 == 0 else IVORY,
 			Vector3(angle, 0, 0)
 		)
-	plaque(base, Vector3(0, -0.115, 0.16), title, 0.398 if not side else 0.47)
+	if p.y<3.:
+		plaque(base,Vector3(0,-.115,.16),title,.398)
+	else:
+		var panel=plaque(frame,Vector3(p.x,4.185,-6.32),title,.45,Vector3(-.72,0,0))
+		panel.scale=Vector3.ONE*1.12
+		box(frame,Vector3(p.x,4.14,-6.36),Vector3(.508,.072,.16),BLACK)
 	cyl(pivot, Vector3(0, length * 0.47, 0), 0.029, length, mat(BRASS, 0.5))
 	cyl(pivot, Vector3(0, length * 0.8, 0), 0.044, 0.066, RIM)
 	cyl(pivot, Vector3(0, length, 0), 0.054, 0.245, col, XAX)
@@ -317,13 +317,14 @@ func panic(k, root, side):
 
 
 func controls():
-	lever("regulator", "ТЯГА", RED, 0.556)
-	lever("reverser", "РЕВЕРС", WOOD, 0.468)
-	lever("brake", "ПОЕЗДНОЙ", BLUE, 0.44, true)
-	lever("independent", "ЛОКОМОТИВ", BLACK, 0.34, true)
-	lever("sander", "ПЕСОК", BRASS, 0.335, true)
-	lever("damper", "ПОДДУВ", COPPER, 0.394)
-	box(frame, Vector3(1.895, 0.393, 0.07), Vector3(0.373, 0.77, 1.8), IRON)
+	lever("regulator","ТЯГА",RED,.325)
+	lever("reverser","РЕВЕРС",WOOD,.325)
+	lever("brake","ПОЕЗДНОЙ",BLUE,.325)
+	lever("independent","ЛОКОМОТИВ",BLACK,.218)
+	lever("sander","ПЕСОК",BRASS,.218)
+	lever("damper","ПОДДУВ",COPPER,.394)
+	panic("emergency_bridge",self,-1)
+	driver_panel()
 	panic("emergency", self, 1)
 	var p: Vector3 = points.injector
 	pipe(
@@ -341,9 +342,43 @@ func controls():
 	pivots.whistle = group(self, w, "Whistle cord")
 	ring(pivots.whistle, Vector3.ZERO, 0.087, 0.02, BRASS)
 	handles.whistle = group(pivots.whistle, Vector3.DOWN * 0.087)
-	cyl(frame, Vector3(w.x, 3.012, w.z), 0.09, 0.17, BRASS)
+	cyl(frame, Vector3(w.x, 5.79, w.z), 0.09, 0.17, BRASS)
 	plaque(frame, w + Vector3(0, 0.305, -0.054), "СВИСТОК", 0.436)
 
+
+func driver_panel():
+	# Side binnacles and the central signalling strip leave a clear view of the track.
+	for s in [-1,1]:
+		box(frame,Vector3(1.49*s,4.51,-7.226),Vector3(1.04,.724,.129),IRON)
+		box(frame,Vector3(1.49*s,4.87,-7.23),Vector3(1.08,.061,.17),WOOD)
+		for x in [.998,1.981]:
+			for y in [4.23,4.81]:
+				cyl(frame,Vector3(x*s,y,-7.15),.018,.027,BRASS,ZAX,8)
+	box(frame,Vector3(0,4.115,-6.38),Vector3(3.88,.08,.19),WOOD)
+	rod(frame,Vector3(-1.88,4.08,-6.249),Vector3(1.88,4.08,-6.249),.032,BRASS)
+	box(frame,Vector3(0,4.325,-7.172),Vector3(1.92,.309,.115),BLACK)
+	box(frame,Vector3(0,4.487,-7.155),Vector3(1.94,.027,.145),BRASS)
+	for i in 4:
+		var x=(i-1.5)*.314
+		var at=Vector3(x,4.387,-7.096)
+		cyl(frame,at,.072,.052,BRASS,ZAX)
+		signals[i]=ball(self,at+Vector3.BACK*.031,Vector3(.096,.096,.052),BLACK)
+		lettering(frame,Vector3(x,4.262,-7.10),["ВОДА","ТОПКА","БУКС","ТОРМОЗ"][i],.047,IVORY)
+	var v=points.headlight
+	rod(frame,v,Vector3(v.x,5.83,v.z),.036,RIM)
+	box(frame,v,Vector3(.315,.245,.09),IRON)
+	cyl(frame,v+Vector3.BACK*.05,.094,.035,BRASS,ZAX)
+	headlight_knob=group(self,v+Vector3.BACK*.091)
+	box(headlight_knob,Vector3.ZERO,Vector3(.043,.142,.046),IVORY)
+	handles.headlight=headlight_knob
+	plaque(frame,v+Vector3.UP*.191,"B   /   СВЕТ",.4)
+
+func update_panel(s,c):
+	headlight_knob.rotation.z=-.66 if s.get("headlight",true) else .66
+	var states=[s.water<55 or s.water>=85,s.fire<c.lowCoalKg or s.draft_loss,s.slip,s.emergency or s.recharging or s.brake>1 or s.independent>1]
+	for i in 4:
+		var hot=(i==0 and s.water<25) or (i==1 and s.fire<=0) or (i==3 and s.emergency)
+		signals[i].material_override=mat("ff4731" if hot else "ffb642",0.,2.1) if states[i] and s.voltage>5. else mat("2d2926")
 
 func make_wheel(p: Vector3):
 	var wheel = group(self, p, "Injector wheel")
@@ -418,19 +453,9 @@ func make_bucket():
 
 func exterior():
 	box(frame, Vector3(0, -0.354, -3.04), Vector3(3.23, 0.51, 13.55), BLACK)
-	cyl(frame, Vector3(0, 1.34, -5.7), 1.186, 7.53, TEAL, ZAX, 36)
-	for i in 8:
-		cyl(frame, Vector3(0, 1.34, -2.36 - i), 1.213, 0.088, BRASS if i % 3 == 0 else IRON, ZAX, 36)
-	cyl(frame, Vector3(0, 1.34, -9.41), 1.205, 0.38, IRON, ZAX, 36)
-	cyl(frame, Vector3(0, 1.34, -9.63), 0.93, 0.145, BLACK, ZAX, 36)
-	cyl(frame, Vector3(0, 2.973, -8.5), 0.31, 1.374, IRON, Vector3.ZERO, 24, 1.39)
-	cyl(frame, Vector3(0, 3.68, -8.5), 0.514, 0.17, COPPER)
-	for z in [-6, -4, -2.53]:
-		cyl(frame, Vector3(0, 2.52, z), 0.391, 0.8, BRASS)
-		ball(frame, Vector3(0, 2.915, z), Vector3(0.795, 0.37, 0.795), BRASS)
-	for z in [-2.35, -3.7]:
-		cyl(frame, Vector3(0, 3.31, z), 0.067, 0.967, COPPER)
-		cyl(frame, Vector3(0, 3.729, z), 0.128, 0.33, BRASS)
+	ark=preload("res://src/ark.gd").new()
+	add_child(ark)
+	ark.build(frame)
 	valve_stem = cyl(self, Vector3(0, 3.925, -2.35), 0.159, 0.079, IRON)
 	for side in [-1, 1]:
 		box(frame, Vector3(side * 1.214, 0.035, -0.45), Vector3(0.39, 0.316, 1.4), IRON)
@@ -463,7 +488,9 @@ func make_cars(g):
 	count = g.loco.s.cars.size()
 	factory = preload("res://src/factory.gd").new()
 	deck.add_child(factory)
-	factory.build(g,count)
+	factory.build(count)
+	instruments.engine_room(factory.sections[1] if count else null)
+	instruments.collect_lights(self)
 	for i in count:
 		var z := Crew.CAR_START + Crew.CAR_LEN * (i + 0.5)
 		var base = group(deck, Vector3.BACK * z)
@@ -487,6 +514,8 @@ func make_cars(g):
 
 
 func aim(k):
+	if instruments.handles.has(k):
+		return instruments.handles[k].global_position
 	if handles.has(k) and is_instance_valid(handles[k]):
 		return handles[k].global_position
 	if k == "bucket":
@@ -500,7 +529,8 @@ func update(g, dt):
 	var s = g.loco.s
 	if count != s.cars.size():
 		make_cars(g)
-	factory.update(g,dt)
+	ark.update(s)
+	update_panel(s,g.loco.c)
 	for i in count:
 		car_nodes[i].position.z = s.cars[i].shift
 	for k in pivots:
@@ -513,8 +543,8 @@ func update(g, dt):
 		elif k == "whistle":
 			var y: float = points.whistle.y - 0.16 * float(s.whistle)
 			pivots[k].position.y = move_toward(pivots[k].position.y, y, dt * 1.6)
-			rope.position.y = (3.06 + pivots[k].position.y) * 0.5
-			rope.scale.y = 3.06 - pivots[k].position.y
+			rope.position.y = (5.82 + pivots[k].position.y) * 0.5
+			rope.scale.y = 5.82 - pivots[k].position.y
 		else:
 			var v: float = (s.reverser + 100) / 200.0 if k == "reverser" else float(s[k]) / 100
 			if k == "sander":
@@ -530,8 +560,8 @@ func update(g, dt):
 	water.scale.y = maxf(0.0001, 0.57 * s.water / 100)
 	water.position.y = points.water.y - 0.285 + water.scale.y / 2
 	water_label.text = "%.1f%%" % s.water
-	alarm.light_energy = 0 if s.alerts.is_empty() else 0.83 + 0.6 * sin(clock * 7)
-	lamp_glass.material_override = mat("401d18") if s.alerts.is_empty() else mat("ff3218", 0, 1.5)
+	alarm.light_energy = 0 if s.alerts.is_empty() or s.voltage<5. else 0.83 + 0.6 * sin(clock * 7)
+	lamp_glass.material_override = mat("401d18") if s.alerts.is_empty() or s.voltage<5. else mat("ff3218", 0, 1.5)
 	door.rotation.y = -1.85 * smoothstep(0, 1, s.door)
 	var heat: float = s.flame / (g.loco.c.burnMin + g.loco.c.burnPerPct * 100)
 	for slot in vents:
@@ -539,11 +569,6 @@ func update(g, dt):
 	for blade in shutters:
 		blade.rotation.x = lerpf(1.53, 0.05, s.damper * 0.01)
 	valve_stem.position.y = move_toward(valve_stem.position.y, 4.07 if s.relief else 3.925, dt * 0.7)
-	for i in flames.size():
-		var f = flames[i]
-		f.visible = heat > 0.0001
-		f.scale.y = maxf(0.01, (0.18 + 0.37 * heat) * (1 + 0.24 * sin(clock * 12 + i * 11)))
-		f.position.y = 0.686 + f.scale.y * 0.41
 	fire_light.light_energy = heat * (0.14 + 3.9 * s.door) * (1 + 0.11 * sin(clock * 18))
 	bin.position.y = 0.86 + 0.33 * s.coal / g.loco.c.tenderKg
 	bin.visible = s.coal > 0
@@ -570,6 +595,8 @@ func update(g, dt):
 			if player.use == "fire":
 				pouring = minf(v * 1.47, 1)
 				bucket.rotation.x = -1.92 * pouring
+	instruments.update(self,g,clock)
+	if g.players.has(carrier) and g.players[carrier].scoop: pouring=0.
 	contents.visible = g.bucket.kg > 0
 	contents.scale.y = maxf(0.01, g.bucket.kg / g.loco.c.bucketKg)
 	for i in grains.size():
@@ -593,8 +620,8 @@ func update(g, dt):
 		f.visible = (heat > 0 if smoke else (s.relief if i < 16 else s.whistle))
 		if f.visible:
 			f.position = Vector3(
-				0.21 * sin(i) * t,
-				3.8 + t * 2.8,
-				(-8.5 if smoke else (-2.35 if i < 16 else -3.7)) + s.speed * t * 0.33
+				(1.12 if i%2 else -1.12)+0.21*sin(i)*t,
+				7.53 + t * 2.8,
+				(.1 if smoke else .45) + s.speed * t * 0.33
 			)
 			f.scale = Vector3.ONE * (0.192 + t * 1.13)

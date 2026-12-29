@@ -28,11 +28,6 @@ var foot_mix := 0.0
 var foot_clip := "Walk"
 var leg_tracks := {}
 var finger_tracks := [[], []]
-var equipment := {}
-var arms_rig
-var last_gear_revision := -1
-
-
 func build(idx: int):
 	slot = idx
 	model = MODEL.instantiate()
@@ -228,77 +223,16 @@ func grasp(i: int, goal: Vector3, weight: float):
 	orient(c, hand_basis, weight)
 
 
-var vest_node
-var vest_key:=""
-func sync_equipment(id,cab,w):
-	if last_gear_revision==w.data.revision:
-		return
-	last_gear_revision=w.data.revision
-	var v=w.Vest.worn(w,id)
-	var tag:String="vest"+w.Vest.signature(v) if v else ""
-	if tag!=vest_key:
-		vest_key=tag
-		if vest_node: vest_node.free()
-		vest_node=null
-		if v: vest_node=cab.factory.item(sockets.ChestRig,"vest",Vector3(0,0,.178),1.0,true,v)
-	if equipment.has("carbine"): equipment.carbine.position.z=.246 if v else .046
-	for kind in w.TOOLS:
-		var number=w.data.equipped.get(id,{}).get(kind,-1)
-		var row=w.by_id(w.data.bins.get(w.bag(id),[]),number)
-		var installed:bool=row!=null and w.cartridge(row)!=null
-		if equipment.has(kind):
-			if row and equipment[kind].get_meta("installed")==installed and equipment[kind].get_meta("mods")==w.Rifle.signature(row):
-				continue
-			equipment[kind].free()
-			equipment.erase(kind)
-		if not row:
-			continue
-		var hammer:bool=kind=="hammer"
-		if kind=="katana":
-			var sword=cab.factory.item(sockets["Belt_L"],kind,Vector3(-.064,.065,-.14),1.01,installed,row)
-			sword.rotation=Vector3(0,-PI/2,-.44)
-			sword.set_meta("mods",w.Rifle.signature(row))
-			sword.set_meta("installed",installed)
-			equipment[kind]=sword
-			continue
-		var mount=sockets["Belt_R" if hammer else "Back"]
-		var part=cab.factory.item(mount,kind,Vector3(0.032,-0.086,0.127) if hammer else Vector3(0,0.018,.246 if v else .046),1.04 if hammer else 1.53,installed,row)
-		part.set_meta("mods",w.Rifle.signature(row))
-		part.rotation=Vector3(0,PI/2,-0.12) if hammer else Vector3(0,0,0.88)
-		part.set_meta("installed",installed)
-		equipment[kind]=part
-
-
 func animate(id, p, cab, g, first: bool, dt: float):
-	sync_equipment(id,cab,g.stock)
-	if vest_node: vest_node.visible=not first
-	var b=p.fight
-	var fighting:bool=b.hand!="" and equipment.has(b.hand)
-	for kind in equipment:
-		equipment[kind].visible=not first and kind!=b.hand
-	if arms_rig and (not fighting or arms_rig.kind!=b.hand):
-		arms_rig.free()
-		arms_rig=null
-	if fighting and not arms_rig:
-		arms_rig=preload("res://src/arms.gd").new()
-		add_child(arms_rig)
-		arms_rig.build(b.hand)
 	if not seated:
 		position = p.pos
 		rotation.y = p.yaw
 		stride = p.walk
 		seated = true
 	var k: String = p.use
-	var props: Dictionary = cab.factory.worker_grips
-	var box: bool = props.has(id)
-	var motion: Dictionary = g.stock.data.motions.get(id,{})
-	var age: float = g.time-motion.get("at",-10.0)
-	var carrying: bool = g.bucket.owner == id or g.stock.data.carried.has(id)
+	var carrying: bool = g.bucket.owner == id
 	var putting: bool = not carrying and g.bucket.owner == 0 and g.bucket.placed_by == id and g.time - g.bucket.placed_at < 0.83 and k == ""
 	var lifting: bool = carrying and g.time - g.bucket.picked_at < 0.83 and k == ""
-	if box:
-		lifting = carrying and age < 0.83
-		putting = not carrying and age < 0.83
 	var handling := k in ["fire", "hopper"]
 	var working := k != "" and not handling
 	var key := "Idle"
@@ -306,9 +240,6 @@ func animate(id, p, cab, g, first: bool, dt: float):
 	var follow := 1 - exp(-dt * 24)
 	position = position.lerp(p.pos, follow)
 	rotation.y = lerp_angle(rotation.y, p.yaw, follow)
-	if first and fighting:
-		position=p.pos
-		rotation.y=p.yaw
 	if absf(p.walk - last_stride) > 0.0001:
 		walking = 0.11
 	last_stride = p.walk
@@ -324,11 +255,6 @@ func animate(id, p, cab, g, first: bool, dt: float):
 	if lifting or putting:
 		key = "Lift" if lifting else "SetDown"
 		phase = (g.time - (g.bucket.picked_at if lifting else g.bucket.placed_at)) / 0.83
-		if box:
-			phase=age/0.83
-	elif not carrying and age<0.82 and k=="" and motion.get("kind") in ["Crouch","ReachRight"]:
-		key=motion.kind
-		phase=age/0.82
 	if handling:
 		key = "Stoke" if k == "fire" else "Fill"
 		phase = p.progress
@@ -345,9 +271,6 @@ func animate(id, p, cab, g, first: bool, dt: float):
 		elif k == "injector":
 			key = "Wheel"
 			phase = fposmod(g.loco.s.injector * 0.02, 1)
-	if b.life<=0:
-		key="Crouch"
-		phase=0.5
 	sample(key, phase, dt)
 	var head := skeleton.find_bone("Head")
 	var look := Quaternion(Vector3.RIGHT, clampf(p.pitch * 0.48, -0.42, 0.32))
@@ -355,8 +278,7 @@ func animate(id, p, cab, g, first: bool, dt: float):
 	var step := Vector3.ZERO
 	if working or handling or lifting or putting:
 		var goal: Vector3 = aim if working else cab.bucket.global_position
-		if box and not working:
-			goal=props[id].global_position
+		if k=="fire" and p.get("scoop",false): goal=cab.instruments.shovel.to_global(Vector3.BACK*.7)
 		var offset := to_local(goal)
 		if working:
 			offset.x -= (hand_side * 2 - 1) * 0.21
@@ -374,33 +296,27 @@ func animate(id, p, cab, g, first: bool, dt: float):
 	model.position = approach
 	if working:
 		lean(hand_side, aim, smoothstep(0, 0.18, action_age))
-	if fighting:
-		arms_rig.pose(self,g,id,p,first,dt)
-		lean(1,arms_rig.goals[1],0.74)
 	for i in 2:
 		var engaged := false
-		if fighting and (i==1 or arms_rig.two_hands):
-			engaged=true
-			hand_goals[i]=arms_rig.goals[i]
-		elif working and i == hand_side:
+		if working and i == hand_side:
 			hand_goals[i] = aim
 			engaged = true
 		elif carrying or putting:
-			hand_goals[i] = bucket_target(cab.bucket, i, p.progress if k == "fire" else 0.0)
-			if box:
-				hand_goals[i]=props[id].to_global(Vector3((i*2-1)*0.344,0.105,0.083))
+			if k=="fire" and p.get("scoop",false):
+				hand_goals[i] = cab.instruments.shovel.to_global(Vector3.BACK*(.49 if i==0 else .934))
+			else:
+				hand_goals[i] = bucket_target(cab.bucket, i, p.progress if k == "fire" else 0.0)
 			engaged = (not putting or phase < 0.65) and (not lifting or phase > 0.13)
 		weights[i] = move_toward(weights[i], 1 if engaged else 0, dt * 7.5)
 		if weights[i] > 0:
 			grasp(i, hand_goals[i], weights[i])
-			if (carrying and working and i != hand_side) or fighting:
+			if carrying and working and i != hand_side:
 				layer("Grip", 1.0, finger_tracks[i], weights[i])
 	for piece in upper_body:
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if first else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for piece in arms:
 		var used: bool = working and piece.name.ends_with("_" + SIDES[hand_side])
-		var armed:bool=fighting and (arms_rig.two_hands or piece.name.ends_with("_R"))
-		var hidden := first and not (used or carrying or putting or armed)
+		var hidden := first and not (used or carrying or putting)
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if hidden else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 

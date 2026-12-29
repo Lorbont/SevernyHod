@@ -20,13 +20,12 @@ func run(menu):
 	click(menu,"new")
 	await tree.process_frame
 	await tree.process_frame
-	click(menu,"kit")
 	click(menu,"start")
 	await tree.scene_changed
 	var game=tree.current_scene
 	await tree.create_timer(0.35).timeout
-	if not game.journal or game.g.players[1].fight.hand!="" or game.g.stock.data.equipped.get(1,{}).size()!=4 or game.focus!="ramp":
-		printerr("FAIL start with equipment")
+	if not game.journal or game.g.players[1].pos != game.g.DRIVER or game.focus!="reverser":
+		printerr("FAIL start in cab")
 		tree.quit(1)
 		return
 	var slot=game.journal.path.get_file().trim_suffix(".sav")
@@ -58,7 +57,7 @@ func run(menu):
 	await tree.scene_changed
 	for ext in ["",".bak"]:
 		if FileAccess.file_exists(path+ext): DirAccess.remove_absolute(path+ext)
-	print("TITLE 6 screens, new journey, kit, pause, return, resume OK")
+	print("TITLE 6 screens, new journey, cab, pause, return, resume OK")
 	tree.quit()
 
 func click(menu,action):

@@ -6,6 +6,7 @@ const GOLD=Color("654832")
 const BONE=Color("322a27")
 const DUST=Color("57483d")
 const INK=Color("fff6e8")
+const Options=preload("res://src/options.gd")
 const CONFIG="user://preferences.cfg"
 var prefs:=ConfigFile.new()
 var heavy:FontVariation
@@ -23,14 +24,16 @@ var offset:=Vector2.ZERO
 var scale_ui:=1.0
 var grab_slider:=""
 var server_mode:=false
-var starter:=false
+var cold:=true
 var checking:=false
 var runner
 
 func _ready():
 	var args=Array(OS.get_cmdline_user_args())
 	checking="--titlecheck" in args
-	if DisplayServer.get_name()=="headless" or (not checking and args.any(func(a):return a in ["--capture","--warehouse","--verify","--host","--server","--fieldtest","--nosave","--battlecheck"] or a.begins_with("--world=") or a.begins_with("--join="))):
+	if checking or "--capture" in args:
+		get_tree().root.set_flag(Window.FLAG_NO_FOCUS, true)
+	if DisplayServer.get_name()=="headless" or (not checking and args.any(func(a):return a in ["--capture","--verify","--host","--server","--nosave"] or a.begins_with("--world=") or a.begins_with("--join="))):
 		launch_game.call_deferred({})
 		return
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
@@ -79,7 +82,7 @@ func entry(hint,value):
 
 func scan():
 	saves.clear()
-	var dir=DirAccess.open("user://worlds")
+	var dir=DirAccess.open(Journal.DIRECTORY)
 	if not dir:
 		return
 	var slots:={}
@@ -92,14 +95,13 @@ func scan():
 		for suffix in ["",".tmp",".bak"]:
 			var rec=j.read_file(j.path+suffix)
 			if not rec.is_empty() and not rec.host.is_empty():
-				var title=prefs.get_value("worlds",slot,"Первая поездка" if slot=="host" else slot.trim_prefix("host_"))
+				var title=prefs.get_value("journeys",slot,"Первая поездка" if slot=="host" else slot.trim_prefix("host_"))
 				saves.append({"slot":slot,"name":title,"t":FileAccess.get_modified_time(j.path+suffix),"meters":rec.loco.s.position,"minutes":int(rec.time/60)})
 				break
 	saves.sort_custom(func(a,b):return a.t>b.t)
 
 func apply_preferences():
-	var volume:float=prefs.get_value("game","volume",0.86)
-	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(0.0001,volume)))
+	Options.audio(prefs)
 	if not checking and prefs.has_section_key("game","fullscreen"):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if prefs.get_value("game","fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED)
 	get_viewport().msaa_3d=Viewport.MSAA_2X if prefs.get_value("game","msaa",true) else Viewport.MSAA_DISABLED
@@ -115,7 +117,7 @@ func show_page(which):
 		server_mode=false
 		page=0
 	if which=="new":
-		starter=false
+		cold=not checking
 		label.text="Рейс %02d"%(saves.size()+1)
 		label.select_all()
 		label.grab_focus()
@@ -127,7 +129,10 @@ func play(slot):
 		error=j.status
 		return
 	j.release()
-	launch_game({"slot":slot,"host":server_mode,"starter":starter and screen=="new"})
+	var options={"slot":slot,"host":server_mode}
+	if screen=="new":
+		options.cold=cold
+	launch_game(options)
 
 func launch_game(options):
 	if busy:
@@ -150,11 +155,11 @@ func activate(action):
 			var slot:="host_"+str(int(Time.get_unix_time_from_system()*1000))
 			var title:=label.text.strip_edges()
 			if title=="": title="Рейс %02d"%(saves.size()+1)
-			prefs.set_value("worlds",slot,title)
+			prefs.set_value("journeys",slot,title)
 			if not checking: prefs.save(CONFIG)
 			play(slot)
-		"kit":
-			starter=not starter
+		"temperature":
+			cold=not cold
 			label.release_focus()
 		"connect":
 			var target:=ip.text.strip_edges()
@@ -196,9 +201,9 @@ func _input(e):
 			KEY_ENTER,KEY_SPACE:
 				if selected<links.size(): activate(links[selected][1])
 			KEY_LEFT,KEY_RIGHT:
-				if selected<links.size() and links[selected][1] in ["volume","sens"]:
+				if selected<links.size() and links[selected][1] in Options.DEFAULTS:
 					var k=links[selected][1]
-					adjust(k,prefs.get_value("game",k,0.86 if k=="volume" else 0.5)+(0.05 if e.keycode==KEY_RIGHT else -0.05))
+					adjust(k,Options.get_amount(prefs,k)+(1./3. if k=="distance" else .05)*(1 if e.keycode==KEY_RIGHT else -1))
 					prefs.save(CONFIG)
 		return
 	if not e is InputEventMouse:
@@ -218,7 +223,7 @@ func _input(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
 				get_viewport().set_input_as_handled()
 				var k=links[i][1]
-				if k in ["volume","sens"]:
+				if k in Options.DEFAULTS:
 					grab_slider=k
 					adjust(k,(point.x-96)/402)
 				else:
@@ -227,8 +232,9 @@ func _input(e):
 
 func adjust(k,value):
 	var amount:=clampf(value,0,1)
+	if k=="distance": amount=roundf(amount*3.)/3.
 	prefs.set_value("game",k,amount)
-	if k=="volume": AudioServer.set_bus_volume_db(0,linear_to_db(maxf(0.0001,amount)))
+	if k in ["volume","machinery","effects"]: Options.audio(prefs)
 
 func text(x,y,txt,px,color=BONE,bold=false,width=-1,align=HORIZONTAL_ALIGNMENT_LEFT):
 	draw_string(heavy if bold else Folio.font(),Vector2(x,y),txt,align,width,px,color)
@@ -290,11 +296,11 @@ func option(k,title,y,subtitle:="",width:=407,x:=90):
 		text(x+62,y+53,subtitle,15,Color("fff3dc") if hot else DUST,false,width-80)
 
 func slider(k,title,y):
-	var v:float=prefs.get_value("game",k,0.86 if k=="volume" else 0.5)
+	var v:float=Options.get_amount(prefs,k)
 	var c:=GOLD if selected==links.size() else BONE
 	links.append([Rect2(90,y,419,74),k])
 	text(92,y+24,title,20,c)
-	text(400,y+24,"%d %%"%roundi(100*v if k=="volume" else 25+150*v),19,c,false,98,HORIZONTAL_ALIGNMENT_RIGHT)
+	text(400,y+24,Options.display(k,v),19,c,false,98,HORIZONTAL_ALIGNMENT_RIGHT)
 	line(Vector2(96,y+53),Vector2(498,y+53),Color("a9937c"),5)
 	line(Vector2(96,y+53),Vector2(96+402*v,y+53),GOLD,5)
 	draw_circle(Vector2(96+402*v,y+53),8,GOLD)
@@ -338,17 +344,24 @@ func _draw():
 		text(89,201,names[screen],34,BONE,true)
 		match screen:
 			"new":
-				text(91,269,"Название мира",20,DUST)
-				text(91,391,"Новая поездка получит своё сохранение.",18,BONE)
-				option("start","Открыть сервер" if server_mode else "Отправиться в путь",441)
-				option("kit","Стартовый комплект    ·    "+("Вкл" if starter else "Выкл"),517,"Хозяину поездки   /   оружие, ЭЖ-01 и Р-160")
-				text(91,621,"Без комплекта снаряжение нужно изготовить.",17,DUST)
+				text(91,269,"Название поездки",20,DUST)
+				option("temperature","Холодный пуск" if cold else "Прогретый паровоз",382,"Сменить режим запуска    /    "+("Котельная" if cold else "Рубка"))
+				line(Vector2(91,477),Vector2(497,477),Color("856e5488"),1)
+				if cold:
+					text(91,515,"Поднимите поддув до 80 % рычагом слева.",18,BONE)
+					text(91,544,"Нажмите R, дождитесь 8 бар и включите",18,BONE)
+					text(91,573,"оборудование внизу в вагоне 01.",18,BONE)
+				else:
+					text(91,515,"Начните в рубке. При закрытой тяге",18,BONE)
+					text(91,544,"установите реверс на +70 %, отпустите",18,BONE)
+					text(91,573,"тормоз и плавно откройте тягу.",18,BONE)
+				option("start","Открыть сервер" if server_mode else "Отправиться в путь",617,"F1 в поездке    /    Памятка бригады")
 			"multiplayer":
 				option("host","Создать сервер",253,"Открыть свой поезд для друзей")
 				text(91,391,"Адрес сервера    /    UDP 24704",18,DUST)
 				option("connect","Подключиться",493)
 			"worlds":
-				text(92,242,"Открыть для друзей" if server_mode else "Выберите сохранённый мир",18,DUST)
+				text(92,242,"Открыть для друзей" if server_mode else "Выберите поездку",18,DUST)
 				for i in mini(4,saves.size()-page*4):
 					var row=saves[i+page*4]
 					var date:=Time.get_date_string_from_unix_time(row.t)
@@ -358,12 +371,28 @@ func _draw():
 					option("next","Дальше",601,"",202,295)
 				option("new","Новая поездка",667)
 			"settings":
-				slider("volume","Громкость",265)
-				slider("sens","Чувствительность мыши",356)
-				option("fullscreen","Во весь экран     ·     "+("Вкл" if prefs.get_value("game","fullscreen",false) else "Выкл"),475)
-				option("msaa","Сглаживание     ·     "+("2×" if prefs.get_value("game","msaa",true) else "Выкл"),541)
+				var y=249
+				for key in Options.LABELS:
+					slider(key,Options.LABELS[key],y)
+					y+=72
+				slider("sens","Чувствительность мыши",y)
+				option("fullscreen","Во весь экран     ·     "+("Вкл" if prefs.get_value("game","fullscreen",false) else "Выкл"),610)
+				option("msaa","Сглаживание     ·     "+("2×" if prefs.get_value("game","msaa",true) else "Выкл"),673)
 			"controls":
-				var rows=[["WASD","Ходить"],["E","Взять предмет, занять механизм"],["Tab","Рюкзак, осмотр, крепления"],["1   /   2   /   3","Молот  /  Карабин  /  Катана"],["Q","Убрать оружие"],["ЛКМ","Удар или выстрел"],["ПКМ","Зарядить удар или прицелиться"],["R   /   X","Болты   /   Сменить картридж"],["H","Общий пар ЭЖ-01"],["F","Осмотр механизма"],["V   /   C","Камера   /   Вид на состав"],["F1  ·  F2  ·  F5","Памятка, сеть, сохранение"]]
+				var rows=[
+					["WASD   /   Shift","Ходьба   /   Бег"],
+					["E   /   ЛКМ","Взять рычаг или ведро"],
+					["Мышь   /   ↑ ↓","Двигать рычаг"],
+					["R   /   F   /   G","Розжиг, лопата, поставить ведро"],
+					["1   /   2   /   3","Сигнал у кольца свистка"],
+					["B   /   P","Прожектор   /   Продувка цилиндров"],
+					["M   /   J","Путевая схема   /   Стрелка"],
+					["L","Подняться по лестнице или спуститься"],
+					["V   /   C","Камера   /   Вид на состав"],
+					["T   /   Y","Выбрать приказ   /   Передать или принять"],
+					["F1   /   F2","Памятка   /   Сеть и настройки"],
+					["F5","Сохранить поездку"]
+				]
 				for i in rows.size():
 					text(91,264+i*38,rows[i][0],18,GOLD)
 					text(231,264+i*38,rows[i][1],18,BONE)

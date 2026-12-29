@@ -9,6 +9,9 @@ const RED = Color("ff8568")
 var game
 var line: LineEdit
 var popup: PanelContainer
+var options_panel:VBoxContainer
+var menu_panel:VBoxContainer
+const Options=preload("res://src/options.gd")
 var server: Button
 var save_button: Button
 var join: Button
@@ -39,6 +42,7 @@ func build(root):
 	var v = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 15)
 	popup.add_child(v)
+	menu_panel=v
 	var label = Label.new()
 	label.text = "СЕВЕРНЫЙ ХОД    /    v" + str(ProjectSettings.get_setting("application/config/version"))
 	label.add_theme_font_size_override("font_size", 24)
@@ -63,7 +67,9 @@ func build(root):
 	msg.text = "Локальная сеть   /   UDP 24704"
 	msg.add_theme_color_override("font_color", MUTE)
 	v.add_child(msg)
-	save_button=button(v,"Сохранить мир    F5",func(): game.save_world())
+	save_button=button(v,"Сохранить поездку    F5",func(): game.save_world())
+	button(v,"Звук и дальность прорисовки",func(): settings_page(true))
+	build_options()
 	button(v, "Вернуться в игру    Esc", func(): game.set_menu(false))
 	button(v, "В главное меню", func(): game.return_to_title())
 	button(v, "Выйти из игры", func(): game.shutdown())
@@ -93,7 +99,44 @@ func button(parent, title, callback):
 	return btn
 
 
+func settings_page(open:bool):
+	if options_panel.visible and not open: game.prefs.save("user://preferences.cfg")
+	menu_panel.visible=not open
+	options_panel.visible=open
+	popup.reset_size()
+	popup.position=(size-popup.size)*.5
+
+func build_options():
+	options_panel=VBoxContainer.new()
+	options_panel.custom_minimum_size.x=398
+	options_panel.add_theme_constant_override("separation",14)
+	popup.add_child(options_panel)
+	for key in Options.LABELS:
+		add_setting(key)
+	button(options_panel,"Назад",func(): settings_page(false))
+	options_panel.hide()
+
+func add_setting(key:String):
+	var caption=Label.new()
+	caption.add_theme_color_override("font_color",GOLD)
+	options_panel.add_child(caption)
+	var slider=HSlider.new()
+	slider.name=key
+	slider.max_value=3 if key=="distance" else 100
+	slider.step=1
+	slider.value=roundf(Options.get_amount(game.prefs,key)*slider.max_value)
+	caption.text=Options.LABELS[key]+"    ·    "+Options.display(key,slider.ratio)
+	slider.custom_minimum_size.y=26
+	options_panel.add_child(slider)
+	slider.value_changed.connect(func(value):
+		var amount=value/(3. if key=="distance" else 100.)
+		caption.text=Options.LABELS[key]+"    ·    "+Options.display(key,amount)
+		game.prefs.set_value("game",key,amount)
+		game.apply_options()
+	)
+
 func show_menu(value):
+	settings_page(false)
 	popup.visible = value
 	if value:
 		status.text = game.network_status + "    /    Игроков  " + str(game.g.players.size())
@@ -142,10 +185,12 @@ func badge(x, y, w, txt):
 	text_at(Vector2(x + w / 2, y + 22), txt, 15, CREAM, true)
 
 
+const Chart = preload("res://src/rail_chart.gd")
+var chart_view = Chart.new()
+var station_ui = preload("res://src/station_ui.gd").new()
+
 func _draw():
 	if not game:
-		return
-	if game.inventory and game.inventory.visible:
 		return
 	var g = game.g
 	var s = g.loco.s
@@ -154,12 +199,17 @@ func _draw():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("2a211aa2"))
 		popup.position = (size - popup.size) * 0.5
 		return
+	if game.chart:
+		chart_view.render(self,g,mid)
+		if expiry > Time.get_ticks_msec() * 0.001:
+			badge(mid.x-260,mid.y+301,520,note)
+		return
 	if game.help:
 		guide(mid)
 		return
 	panel(Rect2(28, 26, 307, 76))
 	draw_rect(Rect2(28, 26, 4, 76), GOLD)
-	Folio.leaf(self,Vector2(284,94),.41,GOLD)
+	Folio.leaf(self,Vector2(300,93),.28,GOLD)
 	var p := Vector2(73, 64)
 	draw_arc(p, 24, 0, TAU, 36, GOLD, 2, true)
 	for j in 6:
@@ -168,7 +218,7 @@ func _draw():
 	draw_circle(p, 6, GOLD)
 	draw_line(p + Vector2(-30, 20), p + Vector2(29, 20), GOLD, 3, true)
 	text_at(Vector2(111, 58), "СЕВЕРНЫЙ ХОД", 22)
-	text_at(Vector2(112, 84), "ПАРОВОЗ  04     •     %03d КМ" % int(absf(s.position) / 1000), 14, GOLD)
+	text_at(Vector2(112, 84), "ПАРОВОЗ 04   •   %.2f КМ" % (s.position / 1000.), 14, GOLD)
 	var rail = {"dry": "Сухо", "wet": "Мокро", "snow": "Снег", "dirty": "Грязь"}[s.rail]
 	panel(Rect2(size.x - 276, 26, 248, 104))
 	draw_circle(Vector2(size.x - 251, 50), 4, Color("8dd9a3") if game.connected else RED)
@@ -194,75 +244,66 @@ func _draw():
 		text_at(Vector2(mid.x, y + 6), note, 17, GOLD, true)
 	if g.players.has(game.local_id):
 		var player = g.players[game.local_id]
-		var field=g.stock.field
-		var point=g.Expedition.next_switch(g)
-		var way="Главный"
-		if g.Expedition.choice(g,point): way="Тупик" if posmod(int(point),1800)==370 else "Ветка"
-		var status="J   %s   ·   %d м"%[way,roundi(point-s.position-35.)]
-		var start=floori((s.position+35.)/1800.)*1800
-		if g.Expedition.choice(g,start+370) and s.position>=start+335 and s.position<=start+555:
-			status="Тупик · назад до стрелки" if s.position>=start+554. else "До упора · %d м"%roundi(start+555.-s.position)
-		if field.offboard(player.pos):
-			status=g.Expedition.prompt(g,player.pos)[0]
-			if player.pos.distance_to(Vector3(-3.6,-1.86,s.position+41.65-point))<3.: status="J   Стрелка   ·   "+way
-		badge(size.x-315,140,287,status)
-		var climate=field.terrain.climate
+		station_ui.render(self,game,player)
+		var climate=g.terrain.climate
 		var zone=climate.at(g,player.pos)
 		text_at(Vector2(size.x-254,111),"%s   ·   %+d °C"%[climate.NAMES[climate.biome(zone)],roundi(6.+zone.x*38.)],16,CREAM)
-		var seed_id:int=g.stock.data.world_seed
-		var stop:int=field.Regions.nearest(seed_id,s.position)
-		var dz:float=s.position-field.Regions.station(seed_id,stop)
-		var site_name:String=field.title(g.stock,stop)
-		var journey:String
-		if g.stock.data.deployed:
-			journey="Трап открыт   •   Состав закреплён"
-			if field.offboard(player.pos):
-				var back:Vector3=Vector3(5.88,-1.86,23.65)-player.pos
-				var angle=atan2(back.x,-back.z)+player.yaw
-				var arrow=["↑","↗","→","↘","↓","↙","←","↖"][posmod(roundi(angle*4/PI),8)]
-				journey="%s    Трап   ·   %d м"%[arrow,roundi(back.length())]
-		elif absf(dz)<=30.0 and not s.tunnel:
-			journey=site_name+"    /    Вагон 03   •   Трап"
-		else:
-			var direction:= -1 if s.speed<0 or (s.speed==0 and s.reverser<0) else 1
-			var next:int=field.Regions.nearest(seed_id,s.position,direction)
-			journey="%s   •   %d м до стоянки"%[field.title(g.stock,next),roundi(absf(field.Regions.station(seed_id,next)-s.position))]
-		badge(28,110,307,journey)
-		if field.offboard(player.pos) or player.fight.hand!="" or g.stock.Vest.worn(g.stock,game.local_id):
-			combat(player,g,mid)
+		if game.exterior or g.at_post(game.local_id,"telegraph"):
+			badge(28,110,307,track_status(g))
+		if player.stamina<100.:
+			badge(28,149,307,"Выносливость   %d %%"%player.stamina)
 		if g.bucket.owner == game.local_id:
-			badge(28, size.y - 112, 280, "Ведро   %.1f кг      G   Поставить" % g.bucket.kg)
-		if g.stock.data.carried.has(game.local_id):
-			badge(28, size.y - 112, 310, "Ящик   %.1f кг всего    G   Поставить" % g.stock.total_weight(game.local_id))
-		if (player.fight.hand!="" and not game.focus.begins_with("emergency")) or player.fight.life<=0:
-			pass
+			badge(28,size.y-112,288,"Ведро   %.1f кг      G   Поставить"%g.bucket.kg)
+		if game.focus == "rail_plan":
+			badge(mid.x-195,size.y-67,390,"E    Развернуть путевую схему")
 		elif game.focus != "":
-			hint(player, g, mid)
-		elif not field.offboard(player.pos) and not game.exterior and player.pos.z>3.64 and player.pos.z<19.64:
-			badge(mid.x-246,size.y-131,492,"01   Мастерская    /    02   Склад    /    03   Снаряжение и трап")
-		elif field.offboard(player.pos):
-			var depth=field.terrain.depth(g,player.pos)
-			var hint_text="Подойдите к добыче   •   E   Взять   /   V   Вид из глаз"
-			if player.pos.y< -15: hint_text="K   Удар киркой у жилы   /   K   Выход у таблички"
-			elif depth>.035: hint_text="Вброд   ·   Глубина %.1f м   ·   Скорость %d %%"%[depth,roundi(100*field.terrain.pace(g,player.pos))]
-			badge(mid.x-234,size.y-131,468,hint_text)
-		elif player.pos.z>=19.64 and player.pos.z<27.4:
-			badge(mid.x-251,size.y-131,502,"E   Жёлтая рукоять трапа напротив станков")
-		elif not game.exterior and g.time < 26 and s.reverser == 0:
-			panel(Rect2(mid.x - 281, size.y - 139, 562, 52))
-			text_at(
-				Vector2(mid.x, size.y - 106),
-				"Для старта подойдите к рычагу «Реверс» справа",
-				18,
-				CREAM,
-				true
-			)
-	badge(28, size.y - 62, 156, "F1    Памятка")
-	badge(195, size.y - 62, 132, "F2    Сеть")
-	badge(338, size.y - 62, 170, "F3    Персонаж")
-	badge(519, size.y - 62, 192, "Tab    Инвентарь")
-	badge(size.x - 366, size.y - 62, 147, "V    Камера")
-	badge(size.x - 208, size.y - 62, 180, "1  /  2    Оружие")
+			hint(player,g,mid)
+		elif not game.exterior:
+			badge(mid.x-255,size.y-67,510,deck_hint(g,player.pos))
+		else:
+			badge(mid.x-155,size.y-67,310,"%.1f км/ч   ·   %+.1f ‰"%[absf(s.speed)*3.6,s.grade])
+	badge(28,size.y-67,140,"F1    Памятка")
+	badge(177,size.y-67,139,"F2    Меню")
+	badge(size.x-365,size.y-67,141,"M    Схема")
+	badge(size.x-215,size.y-67,187,"V  /  C    Камеры")
+
+
+func track_status(g) -> String:
+	var train:float=g.loco.s.position+35.
+	var line:int=g.Rail.active_line(g)
+	if line>=0:
+		return "Боковая линия   ·   назад %d м"%roundi(train-line)
+	var spur=floori(train/1800.)*1800+370
+	if g.Rail.choice(g,spur) and train>=spur and train<=spur+220:
+		return "Тупик   ·   Дайте задний ход" if train>=spur+219 else "До упора   ·   %d м"%roundi(spur+220.-train)
+	var point=g.Rail.next_switch(g)
+	var way="Главный путь"
+	if g.Rail.choice(g,point):
+		way="Тупик" if posmod(int(point),1800)==370 else "Боковая линия"
+	return "J    %s    ·    %d м"%[way,maxi(0,roundi(point-train))]
+
+
+func deck_hint(g,pos:Vector3) -> String:
+	if g.Ark.ladder(pos,g.loco.s.cars.size())>0:
+		return "L   Подняться на крышу" if pos.y<5. else "L   Спуститься в вагон"
+	if pos.y>5.99:
+		return "Крыша    ·    Спуск у торца вагона или по лестнице рубки"
+	if absf(pos.x)>2.1:
+		return "Наружная лестница    ·    В рубку через боковую дверь"
+	if pos.z>=Crew.CAR_START:
+		var i=clampi(floori((pos.z-Crew.CAR_START)/Crew.CAR_LEN),0,2)
+		if pos.y>3.2:
+			if Chart.at_table(pos):
+				return "Штурманская    ·    E   Карта на столе"
+			return ["01   Штурманская","02   Спальные места","03   Столовая"][i]+"    ·    L у лестницы"
+		return ["01   Машинное отделение","02   Пассажирский салон","03   Смотровой вагон"][i]+"    ·    Нижняя палуба"
+	if pos.y>3.2:
+		if g.at_post(game.local_id,"telegraph"):
+			return "Рубка    ·    B   Прожектор    /    J   Стрелка"
+		return "Верхняя палуба    ·    По боковым лестницам на крышу"
+	if g.at_post(game.local_id,"ignite") and not g.loco.s.lit:
+		return "Зажмите E на рычаге поддува и ведите мышь вверх до 80 %"
+	return "Котельная    ·    Выход в рубку по лестницам у бункера"
 
 
 func hint(player, g, mid):
@@ -272,37 +313,19 @@ func hint(player, g, mid):
 	var title: String = Crew.LABELS.get(key, key)
 	var sub := ""
 	var value := ""
-	if g.stock.data.sites.has(k):
-		var site = g.stock.data.sites[k]
-		title=site.title
-		sub="E    Открыть"
-		match site.kind:
-			"ramp":
-				sub="E    Поднять трап" if g.stock.data.deployed else "E    Опустить трап после остановки"
-			"station":
-				value=g.stock.phase(k,g.time)
-				var job = g.stock.data.jobs[k]
-				sub="E    Производство"
-				if job.k!="":
-					sub+="   ·   "+g.stock.items[job.k].title
-			"ground":
-				value="× %d"%g.stock.data.bins[k][0].n
-				sub="E    Подобрать"
-			"box","rack","pack":
-				value="%.1f кг"%g.stock.mass(g.stock.data.bins[k])
-				if site.has("cache"):
-					sub="E    Обыскать" if g.stock.data.bins[k] else "Пусто"
-				if site.kind=="box":
-					sub="E    Осмотреть или поднять ящик"
-			"salvage":
-				sub="E    Осмотреть и разобрать на сырьё"
-	elif k in Crew.ANALOG:
+	if k in Crew.ANALOG:
 		value = "%.1f %%" % s[k]
 		if k == "reverser":
 			value += "    /    отсечка %.1f %%" % s.cutoff
 		if k == "injector":
 			value += "    /    %.1f л/мин" % s.flow
 		sub = "Удерживайте E или ЛКМ   ·   Мышь ↕   ·   Shift для точности"
+		if k=="damper" and not s.lit:
+			sub = "Зажмите E, поднимите до 80 %    ·    R   Розжиг при закрытой дверце"
+		elif k in ["generator","pump","compressor"]:
+			sub = "При 8 бар откройте на 60–80 %    ·    Удерживайте E и двигайте мышью"
+		elif k=="reverser" and s.reverser==0 and s.speed==0:
+			sub = "Зажмите E, ведите мышь вверх до +70 %    ·    Откройте тягу слева"
 	elif k in Crew.READ_ONLY:
 		var v: float = absf(s.speed) * 3.6 if k == "speed" else (s.fire if k == "fuel" else s[k])
 		value = (
@@ -332,8 +355,18 @@ func hint(player, g, mid):
 	else:
 		sub = (
 			{
+				"headlight": "E или B    Выключить свет" if s.get("headlight",true) else "E или B    Включить свет",
 				"door": "E    Закрыть" if s.opening else "E    Открыть",
-				"fire": "Удерживайте E    Засыпать уголь  ·  2,5 с",
+				"fire": "1–6   Зона   /   0   Вся топка   ·   F   Лопата 0,8 с   /   E   Ведро 2,5 с",
+				"ignite": "Огонь уже горит" if s.lit else "E или R    Розжиг    ·    Закройте дверцу, поддув от 25 %",
+				"ashpan": "Закройте дверцу и удерживайте E 3 с для очистки от золы",
+				"telegraph": "T   Выбрать приказ    /    E или Y   Передать кочегару",
+				"answer": "Приказ подтверждён" if s.ack else "E или Y   Подтвердить приказ машиниста",
+				"purge": "E или P   Закрыть продувку" if s.purge else "E или P   Открыть продувку перед стартом",
+				"lubricator": "Удерживайте E 3 с для подачи смазки",
+				"bypass": "E   Вернуть основной контур" if s.bypass else "E   Перейти на резервный контур",
+				"repair": "Паропровод исправен" if not s.leak else ("Удерживайте E 4,5 с для ремонта" if s.bypass else "Сначала откройте обходной клапан"),
+				"bearing": "Удерживайте E 4 с для охлаждения букс",
 				"bucket": "E    Взять ведро",
 				"hopper": "Удерживайте E    Наполнить ведро  ·  2 с",
 				"sander": "Удерживайте E    Подать песок",
@@ -347,116 +380,76 @@ func hint(player, g, mid):
 			}
 			. get(key, "")
 		)
-	if not g.reachable(game.local_id, k) and k not in Crew.READ_ONLY:
+	if not g.reachable(game.local_id, k) and not g.at_post(game.local_id,k) and k not in Crew.READ_ONLY:
 		sub = "Подойдите ближе"
 	if g.locks.has(k) and g.locks[k] != game.local_id:
 		sub = "Механизм занят другим игроком"
-	var rect := Rect2(mid.x - 303, size.y - 181, 606, 88)
+	var rect := Rect2(mid.x - 303, size.y - 109, 606, 80)
 	panel(rect)
-	text_at(Vector2(mid.x, rect.position.y + 34), title + "    " + value, 22, GOLD, true)
-	text_at(Vector2(mid.x, rect.position.y + 65), sub, 16, CREAM, true)
+	text_at(Vector2(mid.x, rect.position.y + 30), title + "    " + value, 22, GOLD, true)
+	text_at(Vector2(mid.x, rect.position.y + 60), sub, 16, CREAM, true)
 	if player.progress > 0:
 		draw_rect(Rect2(rect.position.x, rect.end.y - 4, rect.size.x * player.progress, 4), GOLD)
 
 
 func guide(mid: Vector2):
 	draw_rect(Rect2(Vector2.ZERO, size), Color("221e1aad"))
-	var p := mid - Vector2(446, 331)
-	panel(Rect2(p, Vector2(892, 662)))
-	draw_rect(Rect2(p, Vector2(892, 4)), GOLD)
-	Folio.leaf(self,p+Vector2(535,64),.8,GOLD)
-	text_at(p + Vector2(38, 59), "ПАМЯТКА БРИГАДЫ    /    04", 26, GOLD)
-	var rows = [
-		["W A S D   ·   Мышь", "Ходить и смотреть. Наведите точку на механизм."],
-		["E или ЛКМ", "Зажмите и ведите мышь вверх или вниз. Можно нажимать ↑ и ↓."],
-		["Shift   ·   Колесо", "Точная настройка. Один щелчок с Shift даёт один процент."],
-		["V   ·   ПКМ   ·   C", "Вид из глаз, осмотр вблизи и внешний вид состава."],
-		["Отправление", "Справа выставьте реверс на +70 %, затем плавно откройте тягу."],
-		["Остановка", "Закройте тягу. Синий рычаг у окна управляет тормозами поезда."],
-		["Задний ход", "Остановитесь и при закрытой тяге проведите реверс через ноль."],
-		["Топка   ·   G", "Сзади возьмите ведро и наполните у бункера. G ставит ведро."],
-		["Загрузка", "Откройте дверцу, удерживайте E на углях, закройте дверцу."],
-		["Вода и пар", "Синий маховик подаёт воду. Поддув слева от топки усиливает огонь."],
-		["1   ·   2   ·   3", "У кольца свистка выберите сигнал. Звук привлекает Кабанэ."],
-		["Авария", "Красные ручки слева и в вагонах. После остановки верните ручку."],
-		["Вагон 03", "Остановитесь вне тоннеля, закройте тягу и опустите трап."],
-		["F2   ·   F5", "Сеть и выход   /   Сохранить мир. Автосохранение каждые 30 с."]
-	]
+	var p := mid - Vector2(570,359)
+	panel(Rect2(p, Vector2(1140,718)))
+	draw_rect(Rect2(p,Vector2(1140,4)),GOLD)
+	Folio.leaf(self,p+Vector2(493,61),.81,GOLD)
+	text_at(p+Vector2(36,58),"ПАМЯТКА БРИГАДЫ    /    04",26,GOLD)
+	text_at(p+Vector2(712,55),"F1    Закрыть    /    F2    Меню    /    F5    Сохранить",16,MUTE)
+	draw_line(p+Vector2(568,88),p+Vector2(568,676),Color("897868"),1)
+	guide_column(p+Vector2(36,108),[
+		["","ХОЛОДНЫЙ ПУСК"],
+		["E или ЛКМ","Зажмите на рычаге и ведите мышь вверх или вниз."],
+		["Котельная","Закройте дверцу. Поддув 80 %. R для розжига."],
+		["Пар","При 8 бар идите в вагон 01 по нижней палубе."],
+		["Машинное","Откройте все три вентиля на 60–80 %. Наберите воздух."],
+		["Рубка","Поднимитесь по боковой лестнице у бункера."],
+		["P","Продуйте цилиндры около 6 с. Когда останется"],
+		["","меньше 10 % конденсата, снова нажмите P."],
+		["Старт","Реверс +70 %. Отпустите тормоз. Плавно дайте тягу."],
+		["","ТОПКА   /   ВОДА"],
+		["Ведро","У бункера зажмите E с ведром. G ставит ведро."],
+		["1–6   /   0","При открытой дверце выберите зону или всю топку."],
+		["F   /   E","Зажмите F на 0,8 с для лопаты, E на 2,5 с для ведра."],
+		["Зольник","Закройте дверцу и удерживайте E на зольнике 3 с."],
+		["Инжектор","Синим маховиком держите уровень воды 55–75 %."],
+		["T   /   Y","T листает приказы. Y передаёт приказ в котельную."],
+		["Ответ","Кочегар подтверждает приказ клавишей Y."],
+	])
+	guide_column(p+Vector2(598,108),[
+		["","УПРАВЛЕНИЕ ПОЕЗДОМ"],
+		["M   /   J","Посмотрите схему и выберите путь до стрелки."],
+		["Тормоза","Закройте тягу. Синий рычаг тормозит весь состав."],
+		["Задний ход","На стоянке без тяги переведите реверс через ноль."],
+		["Песок","При буксовании снизьте тягу и подайте песок."],
+		["Авария","Красные ручки. Сброс после полной остановки."],
+		["1   /   2   /   3","У кольца свистка подайте выбранный сигнал."],
+		["B","Включите или погасите прожектор из рубки."],
+		["","ОБСЛУЖИВАНИЕ   /   ОБХОД"],
+		["Утечка","Включите обход. Удерживайте E у места утечки."],
+		["Смазка","Подайте масло, удерживая E у маслёнки."],
+		["Буксы","У правой лестницы снаружи удерживайте E."],
+		["WASD","Ходьба. Зажмите Shift для бега."],
+		["L","На верхней палубе у лестницы выйдите на крышу."],
+		["Shift","При захвате даёт точную регулировку рычага."],
+		["V   /   C","Смена камеры и внешний вид поезда."],
+		["ПКМ","Удерживайте, чтобы рассмотреть приборы."],
+	])
+
+
+func guide_column(origin:Vector2,rows:Array):
 	for i in rows.size():
-		var y := 108 + i * 36
-		text_at(p + Vector2(40, y), rows[i][0], 17, GOLD)
-		text_at(p + Vector2(228, y), rows[i][1], 16, CREAM)
-	text_at(p + Vector2(40, 627), "Tab   Рюкзак      /      За тендером — мастерская, затем склад      /      F1   Назад", 17, MUTE)
-
-
-func combat(p,g,mid):
-	var b=p.fight
-	var x:=size.x-389.0
-	var y:=size.y-220.0
-	var hp:float=b.life
-	panel(Rect2(28,149,307,47))
-	text_at(Vector2(43,171),"Здоровье    %d / 100"%hp,15,CREAM)
-	draw_rect(Rect2(43,179,275,6),Color("5c5050"))
-	draw_rect(Rect2(43,179,275*hp/100.0,6),Color("dcc9a9") if hp>30 else RED)
-	var v=g.stock.Vest.worn(g.stock,game.local_id)
-	if v:
-		var tank=g.stock.Vest.part(v,"r160")
-		panel(Rect2(28,242,307,89))
-		var link:String="Общий" if b.get("link",true) else "Автономно"
-		Folio.gauge(self,Vector2(305,285),19,tank.charge/160.0 if tank else 0.0)
-		text_at(Vector2(43,266),"H   %s    ·    Р-160   %s"%[link,("%d / 160"%tank.charge if tank else "—")],15,GOLD)
-		text_at(Vector2(43,291),"Выносливость   %d %%"%b.get("stamina",100),15,CREAM)
-		var status:String="ЭЖ-01    ·    %.1f кг"%g.stock.unit_mass(v)
-		if b.has("zone"):
-			var plate=g.stock.Vest.part(v,b.zone)
-			status="%s   −%d ОЗ   ·   %s"%[g.stock.Vest.SLOTS[b.zone],b.received,("Броня %d %%"%plate.hp if plate else "Без брони")]
-		if b.get("pierced",false): status="Пробитие   ·   "+g.stock.Vest.SLOTS[b.zone]+"   −%d ОЗ"%b.received
-		text_at(Vector2(43,316),status,14,CREAM)
-	if g.time-b.hurt<0.44:
-		draw_rect(Rect2(Vector2.ZERO,size),Color(0.74,0.12,0.06,0.27*(1-(g.time-b.hurt)/0.44)))
-	if hp<=0:
-		badge(mid.x-222,mid.y+52,444,"Возвращение в вагон через %d с"%ceili(b.down-g.time))
-		return
-	if b.hand=="":
-		if p.pos.x>5.85:
-			badge(28,204,307,"1 Молот    2 Карабин    3 Катана")
-		return
-	var r=g.battle.equipped(g,game.local_id,b.hand)
-	if not r: return
-	var t=g.stock.cartridge(r)
-	var steam:float=t.charge if t else 0
-	var hammer:bool=b.hand!="carbine"
-	panel(Rect2(x,y,361,140))
-	text_at(Vector2(x+17,y+27),"КТ-01   /   КАТАНА" if b.hand=="katana" else ("ПМ-01   /   МОЛОТ" if hammer else "ПК-01   /   КАРАБИН"),18,GOLD)
-	text_at(Vector2(x+232,y+27),"Ресурс  %d %%"%r.hp,15,CREAM)
-	text_at(Vector2(x+17,y+55),"ПК-80   %d / 80"%steam if t else "Нет ПК-80",16,CREAM)
-	draw_rect(Rect2(x+17,y+65,143,5),Color("756354"))
-	draw_rect(Rect2(x+17,y+65,143*steam/80,5),GOLD)
-	if not hammer:
-		var n:int=r.get("rounds",[]).size()
-		var spare:int=g.stock.count(g.stock.data.bins[g.stock.bag(game.local_id)],"bolt")
-		text_at(Vector2(x+187,y+54),"Болты   %d / %d     +%d"%[n,g.stock.Rifle.capacity(r),spare],16,CREAM)
-		var step:float=150.0/g.stock.Rifle.capacity(r)
-		for j in g.stock.Rifle.capacity(r):
-			draw_rect(Rect2(x+187+j*step,y+65,step-4,5),GOLD if j<n else Color("756354"))
-	else:
-		var cool:float=r.get("cool",0.0)-g.time
-		text_at(Vector2(x+187,y+54),"Остывает  %.1f с"%cool if cool>0 else "Усиление   %d ед."%(g.battle.Blade.stats(r).cost if b.hand=="katana" else 12),16,RED if cool>0 else CREAM)
-	text_at(Vector2(x+17,y+96),"ЛКМ  Удар     ПКМ  Подготовка" if hammer else "ЛКМ  Огонь   ПКМ  Прицел   R  Болты",15,CREAM)
-	text_at(Vector2(x+17,y+121),"X  Картридж      F  Осмотр      Q  Убрать",15,MUTE)
-	var states={"wind":"Набор давления","reload":"Перезарядка","exchange":"Замена ПК-80","check":"Проверка","smash":"Возврат поршня"}
-	if states.has(b.action):
-		var length:float=g.stock.cfg.combat.prepare if b.action=="wind" else b.until-b.since
-		var amount:=clampf((g.time-b.since)/length,0,1)
-		draw_arc(mid,23,-PI/2,-PI/2+TAU*amount,48,GOLD,3,true)
-		var status:String=states[b.action]
-		if b.action=="wind" and amount>=1: status="Отпустите ПКМ"
-		if b.action=="check": status="ПК-80    %.1f бар    /    Прочность %d %%"%[steam/80*g.loco.c.nominalBar,r.hp] if t else "Картридж снят"
-		badge(mid.x-165,mid.y+48,330,status)
-	if g.time-b.hit<0.55:
-		for i in 4:
-			var dir:=Vector2.from_angle(PI*0.25+i*PI/2)
-			draw_line(mid+dir*6,mid+dir*15,GOLD,2.4,true)
-		text_at(mid+Vector2(25,-22),str(b.damage),19,GOLD)
-
-
+		var at:=origin+Vector2(0,i*35.)
+		var key:String=rows[i][0]
+		var desc:String=rows[i][1]
+		if key=="" and desc==desc.to_upper():
+			text_at(at,desc,18,GOLD)
+			draw_line(at+Vector2(0,9),at+Vector2(500,9),Color("897868"),1)
+		else:
+			text_at(at,key,16,GOLD)
+			var fs=15 if font.get_string_size(desc,HORIZONTAL_ALIGNMENT_LEFT,-1,15).x<=396 else 14
+			text_at(at+Vector2(111,0),desc,fs,CREAM)

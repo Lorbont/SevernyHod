@@ -66,10 +66,10 @@ func _initialize():
 	check(not s.emergency, "emergency delay")
 	tick(1)
 	check(s.emergency and s.pipe == 0 and s.speed > 13, "emergency priority")
-	g.players[3].pos = Vector3(1.42, 0, 0)
+	g.players[3].pos = Crew.DRIVER
 	check(not g.start(3, "brake", 0, 2), "priority")
 	check(g.start(3, "whistle", 2, 3), "whistle")
-	check(g.enemies.any(func(e): return e.search > 0), "enemy")
+	check(s.signals==1 and not g.loco.whistle_program.is_empty(), "whistle program")
 	var other = Crew.new()
 	other.apply(bytes_to_var(var_to_bytes(g.snapshot())))
 	check(other.loco.s == s and other.players == g.players, "snapshot")

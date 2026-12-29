@@ -3,8 +3,8 @@ extends RefCounted
 # Units at the integration boundary: metres, seconds, kg, bar, percent.
 # Only the authority advances the model. The JSON-compatible state also drives all instruments.
 signal sound(kind: String, source: String)
-signal whistle_heard(position: Vector3, player_range: float, enemy_range: float)
 signal consist_changed
+const Steam=preload("res://src/steam.gd")
 
 var c: Dictionary
 var s: Dictionary
@@ -24,7 +24,6 @@ var previous_alerts := {}
 var clock := 0.0
 var previous_brake := 0.0
 var brake_reserve := 1.0
-var workshop_steam := 0.0
 
 
 func _init(config = null):
@@ -34,6 +33,7 @@ func _init(config = null):
 		else JSON.parse_string(FileAccess.get_file_as_string("res://locomotive.json"))
 	)
 	s = {
+		"headlight": true,
 		"regulator": 0.0,
 		"reverser": 0.0,
 		"brake": 0.0,
@@ -89,8 +89,16 @@ func _init(config = null):
 	}
 	for i in int(c.carCount):
 		attach(c.carKg)
+	Steam.prepare(s,c,false)
 	last_fire = (c.burnMin + c.burnPerPct * c.initialDamperPct) * minf(1, s.fire / c.lowCoalKg)
 
+
+func cold_start():
+	Steam.prepare(s,c,true)
+	s.production=0.
+	previous_brake=s.brake
+	last_fire=0.
+	embers=0.
 
 func attach(kg: float, condition := 1.0, secured := false):
 	assert(kg > 0)
@@ -176,24 +184,28 @@ func brake_fraction(bar: float) -> float:
 	var drop := float(c.pipeBar - bar)
 	var service := clampf(drop / c.serviceDropBar, 0, 1)
 	var extra := clampf((drop - c.serviceDropBar) / (c.pipeBar - c.serviceDropBar), 0, 1)
-	return lerpf(service * c.serviceDecel * brake_reserve, c.emergencyDecel, extra)
+	var fade:=1.-.52*smoothstep(185.,360.,s.brake_temp)
+	return lerpf(service * c.serviceDecel * brake_reserve * fade, c.emergencyDecel, extra)
 
 
 func brakes(dt: float) -> float:
+	var initial:float=s.pipe
+	var recharge:float=c.pipeRestoreBarSec*Steam.compressor_rate(s)
 	var target: float = c.pipeBar - c.serviceDropBar * s.brake * 0.01
 	if s.emergency:
 		s.pipe = 0.0
 	elif s.recharging:
-		s.pipe = move_toward(s.pipe, c.pipeBar, c.pipeRestoreBarSec * dt)
+		s.pipe = move_toward(s.pipe, c.pipeBar, recharge * dt)
 		if s.pipe >= c.pipeBar:
 			s.recharging = false
 	else:
 		if s.brake > previous_brake and target < s.pipe and previous_brake < 0.01:
 			brake_reserve = lerpf(0.65, 1.0, s.pipe / c.pipeBar)
-		var rate: float = c.pipeApplyBarSec if target < s.pipe else c.pipeRestoreBarSec
+		var rate: float = c.pipeApplyBarSec if target < s.pipe else recharge
 		s.pipe = move_toward(s.pipe, target, rate * dt)
 	if s.pipe >= c.pipeBar:
 		brake_reserve = 1.0
+	s.air=maxf(0.,s.air-maxf(s.pipe-initial,0.)*9.)
 	previous_brake = s.brake
 	s.reserve = brake_reserve
 	history.append([clock, s.pipe])
@@ -239,8 +251,9 @@ func motion(dt: float):
 	s.cutoff = cutoff(s.reverser)
 	var pf := clampf((s.pressure - c.minBar) / (c.nominalBar - c.minBar), 0, 1)
 	var demand: float = pf * s.regulator * 0.01 * s.cutoff / 75.0
-	if s.emergency or s.recharging or s.water_lock or s.get("parked",false):
+	if s.emergency or s.recharging or s.water_lock:
 		demand = 0.0
+	demand*=(.73 if s.bypass else 1.)*(.44 if s.purge else 1.)*(1.-s.condensate*.0065)
 	var effort: float = minf(c.maxForceN, c.maxPowerW / maxf(0.1, absf(s.speed))) * demand
 	# A fast valve opening temporarily unloads the driving axles.
 	surge = clampf(surge + maxf(0, s.regulator - last_reg) * 0.006 - dt * 0.18, 0, 0.42)
@@ -258,13 +271,12 @@ func motion(dt: float):
 	s.traction = signf(s.reverser) * minf(limit, effort) * (1.0 - c.slipLoss if s.slip else 1.0)
 	var slope: float = s.mass * c.gravity * sin(atan(s.grade / 1000.0))
 	var resistance: float = s.mass * c.gravity * c.rollingResistance + c.airResistance * s.speed * s.speed
+	resistance+=28000.*smoothstep(70.,150.,s.bearing_temp)
 	var net_drive: float = s.traction - slope
 	var v: float = s.speed + dt * net_drive / s.mass
 	# Static friction and brakes must never accelerate a stopped train backwards.
 	v = move_toward(v, 0, (resistance + s.brake_n) * dt / s.mass)
 	v = clampf(v, -c.maxKmh / 3.6, c.maxKmh / 3.6)
-	if s.get("parked",false):
-		v = 0.0
 	s.accel = (v - s.speed) / dt
 	s.position += (s.speed + v) * 0.5 * dt
 	s.speed = v
@@ -280,12 +292,8 @@ func motion(dt: float):
 	s.load = absf(s.coupling_n) / c.maxForceN
 
 
-func stoke(kg: float) -> float:
-	if s.door < 1 or not s.opening:
-		return 0
-	var accepted := clampf(kg, 0, c.fireboxKg - s.fire)
-	s.fire += accepted
-	return accepted
+func stoke(kg:float,zone:int=-1)->float:
+	return Steam.stoke(s,c,kg,zone)
 
 
 func furnace(dt: float):
@@ -297,20 +305,16 @@ func furnace(dt: float):
 	elif s.door <= 0:
 		door_timer = 0.0
 	s.draft_loss = door_timer > c.draftLossSec
-	var fuel: float = c.burnMin + c.burnPerPct * s.damper
-	s.burn = minf(s.fire * 60.0 / dt, fuel)
-	if s.fire > 0:
-		last_fire = fuel * minf(1.0, s.fire / c.lowCoalKg)
-		s.flame = last_fire
-		embers = c.embersSec
-		s.fire = maxf(0, s.fire - s.burn * dt / 60.0)
+	Steam.burn(s,c,dt)
+	if s.lit:
+		last_fire=s.flame
+		embers=c.embersSec
 	else:
-		embers = maxf(0, embers - dt)
-		s.flame = last_fire * embers / c.embersSec
-	s.production = minf(
-		s.water * c.boilerL * 0.01 * 60.0 / dt,
-		s.flame * c.steamPerCoal * (1 - c.draftPenalty if s.draft_loss else 1)
-	)
+		embers=maxf(0.,embers-dt)
+		s.flame=last_fire*embers/c.embersSec
+	# A change in the draft reaches the water through the firebox and flues.
+	var steam:float=lerpf(s.production,s.flame*c.steamPerCoal,1.-exp(-dt/14.)) if s.lit else s.flame*c.steamPerCoal
+	s.production=minf(s.water*c.boilerL*.01*60./dt,steam)
 
 
 func whistle(mode: int) -> bool:
@@ -327,8 +331,6 @@ func whistle(mode: int) -> bool:
 		)
 	)
 	s.signals += 1
-	var f: float = c.indoorRangeFactor if s.tunnel else 1.0
-	whistle_heard.emit(Vector3(0, 3.8, -s.position - 3.7), c.audiblePlayerM * f, c.audibleEnemyM * f)
 	return true
 
 
@@ -352,23 +354,19 @@ func boiler(dt: float):
 	var minutes := dt / 60.0
 	var available := minf(s.tank, (100 - s.water) * c.boilerL * 0.01 + s.production * minutes)
 	s.flow = (
-		minf(c.injectorLMin * s.injector * 0.01, available / minutes) if s.pressure >= c.minBar else 0.0
+		minf(c.injectorLMin * s.injector * 0.01 * minf(1.,s.pump/65.) * (.74 if s.bypass else 1.), available / minutes) if s.pressure >= c.minBar else 0.0
 	)
 	s.tank = maxf(0, s.tank - s.flow * minutes)
-	var factor := lerpf(c.minSpeedFactor, 1, clampf(absf(s.speed) * 3.6 / c.maxKmh, 0, 1))
-	var steam_valve: float = 0 if s.emergency or s.recharging or s.water_lock else s.regulator * 0.01
-	s.demand = (
-		c.idleSteamMin
-		+ c.cylindersSteamMin * steam_valve * s.cutoff / 75.0 * factor
-		+ c.injectorSteamMin * s.flow / c.injectorLMin
-	)
-	s.demand += (signal_steam(dt) + workshop_steam) / minutes
-	workshop_steam = 0.0
+	s.demand = Steam.steam_cost(s,c) + signal_steam(dt) / minutes
+	# Cold feedwater absorbs heat even before it boils.
+	s.feed_loss=s.flow*.155
 	s.water = clampf(s.water + (s.flow - s.production) * 100 / c.boilerL * minutes, 0, 100)
 	var loss: float = c.reliefKgMin if s.relief else 0
-	s.pressure = clampf(
-		s.pressure + (s.production - s.demand - loss) * minutes / c.steamKgPerBar, 0, c.limitBar
-	)
+	s.steam_balance=s.production-s.demand-loss-s.feed_loss
+	s.pressure=clampf(s.pressure+s.steam_balance*minutes/c.steamKgPerBar,0.,c.limitBar)
+	if s.cold and s.pressure>=8.:
+		s.cold=false
+		sound.emit("bell","pressure")
 	if s.pressure >= c.limitBar and not s.relief:
 		s.relief = true
 		sound.emit("relief", "valve")
@@ -381,11 +379,12 @@ func boiler(dt: float):
 	var target: float = (
 		130
 		+ 4 * s.pressure
-		+ 5 * s.flame
+		+ 3.2 * s.flame
 		- 22 * s.flow / c.injectorLMin
 		- 0.1 * s.demand
 		+ maxf(0, 40 - s.water) * 2
 	)
+	if not s.lit and s.pressure<1.: target=22.
 	s.temperature = lerpf(s.temperature, target, 1 - exp(-dt / 45.0))
 
 
@@ -425,6 +424,7 @@ func warnings():
 		alerts["ВЫСОКАЯ ТЕМПЕРАТУРА"] = false
 	if s.draft_loss:
 		alerts["ЗАКРОЙТЕ ТОПКУ"] = false
+	Steam.report(s,alerts)
 	s.alerts = alerts.keys()
 	for k in previous_alerts.keys():
 		if not alerts.has(k):
@@ -440,6 +440,7 @@ func step(dt: float):
 	s.mass = c.engineKg
 	for car in s.cars:
 		s.mass += car.kg
+	Steam.machinery(s,c,dt)
 	motion(dt)
 	furnace(dt)
 	boiler(dt)

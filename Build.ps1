@@ -72,9 +72,11 @@ Write-Host "Building $base for Windows x64"
 $exe = Join-Path $win 'SevernyHod.exe'
 Invoke-GodotBuildStep 'import' $Godot @('--headless','--path','.','--import')
 Invoke-GodotBuildStep 'rig' $Godot @('--headless','--path','.','--script','res://tests/rig.gd')
-Invoke-GodotBuildStep 'stock' $Godot @('--headless','--path','.','--script','res://tests/stock.gd')
-Invoke-GodotBuildStep 'field' $Godot @('--headless','--path','.','--script','res://tests/field.gd','--quit-after','12')
-Invoke-GodotBuildStep 'battle' $Godot @('--headless','--path','.','--script','res://tests/battle.gd','--quit-after','12')
+Invoke-GodotBuildStep 'physics' $Godot @('--headless','--path','.','--script','res://tests/physics.gd','--quit-after','12')
+Invoke-GodotBuildStep 'crew' $Godot @('--headless','--path','.','--script','res://tests/crew.gd','--quit-after','12')
+Invoke-GodotBuildStep 'journey' $Godot @('--headless','--path','.','--script','res://tests/journey.gd','--quit-after','12')
+Invoke-GodotBuildStep 'watch' $Godot @('--headless','--path','.','--script','res://tests/watch.gd','--quit-after','12')
+Invoke-GodotBuildStep 'route_signs' $Godot @('--headless','--path','.','--script','res://tests/route_signs.gd','--quit-after','12')
 Invoke-GodotBuildStep 'license' $Godot @('--headless','--path','.','--script','res://tools/licenses.gd','--',('"' + $win + '\Godot-Licenses.txt"'))
 Invoke-GodotBuildStep 'export' $Godot @('--headless','--path','.','--export-release','"Windows x64"',('"' + $exe + '"'))
 if (!(Test-Path -LiteralPath $exe)) { throw 'Godot did not generate the executable.' }

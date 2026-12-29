@@ -98,17 +98,34 @@ func _initialize():
 	check(distance_to_stop(3) > distance_to_stop(0), "тормозной путь")
 	m = EngineModel.new()
 	s = m.s
+	# Integrate the dynamic bed and check the conserved masses and energy.
 	s.damper = 100
-	advance(m, 60)
-	close(s.fire, 138, "горение")
-	close(s.production, 132, "выработка")
-	close(s.pressure, 10 + 124.0 / 180, "давление")
-	close(s.water, 62.8, "вода")
+	var coal:=0.
+	var steam:=0.
+	var net:=0.
+	for frame in 3600:
+		m.step(1./60)
+		coal+=s.burn/3600.
+		steam+=s.production/3600.
+		net+=s.steam_balance/3600.
+	close(s.fire+coal,m.c.initialFireKg,"баланс угля")
+	close(s.ash,coal*m.c.ashPerKg,"образование золы")
+	check(s.production>180. and s.production<260., "выработка с горячей решётки")
+	check(s.pressure>m.c.initialBar and s.pressure<=m.c.limitBar,"рост давления")
+	close(s.water+steam*100./m.c.boilerL,m.c.initialWaterPct,"баланс воды")
+	m=EngineModel.new()
+	s=m.s
 	s.injector = 100
-	advance(m, 60)
-	close(s.tank, 11820, "резервуар")
-	close(s.water, 63.6, "подпитка")
-	close(s.demand, 16, "расход")
+	steam=0.
+	net=0.
+	for frame in 3600:
+		m.step(1./60)
+		steam+=s.production/3600.
+		net+=s.steam_balance/3600.
+	close(s.tank,m.c.tankL-m.c.injectorLMin,"резервуар")
+	close(s.water,m.c.initialWaterPct+(m.c.injectorLMin-steam)*100./m.c.boilerL,"подпитка")
+	close(s.pressure,m.c.initialBar+net/m.c.steamKgPerBar,"баланс тепла с подпиткой")
+	close(s.demand,m.c.idleSteamMin+s.aux_demand+m.c.injectorSteamMin,"расход")
 	s.pressure = 5
 	advance(m, 1)
 	close(s.flow, 0, "блокировка инжектора")
@@ -119,15 +136,16 @@ func _initialize():
 	s.fire = 290
 	close(m.stoke(25), 10, "частичная выгрузка")
 	advance(m, 11)
-	close(s.production, 118.8, "потеря тепла")
+	check(s.draft_loss and s.production<90., "потеря тепла при открытой дверце")
 	s.fire = 0
 	advance(m, 15)
 	check(s.production > 0 and s.production < 60, "угасание")
 	advance(m, 15.1)
 	close(s.production, 0, "угасание 30 с")
-	s.pressure = 16
-	s.injector = 0
-	s.fire = 100
+	m=EngineModel.new()
+	s=m.s
+	s.pressure=16.
+	s.production=95.
 	advance(m, 1)
 	check(s.relief and s.pressure < 16, "клапан")
 	advance(m, 60)
@@ -168,7 +186,7 @@ func long_run():
 	s.regulator = 85
 	s.damper = 65
 	advance(m, 115)
-	check(s.speed > 16 and s.speed <= 80.0 / 3.6, "ускорение до крейсерской скорости")
+	check(s.speed > 4 and s.pressure < 8. and s.speed <= 80.0 / 3.6, "потеря давления при затянутом разгоне")
 	var cost: float = s.demand
 	m.set_reverser(40)
 	advance(m, 4)

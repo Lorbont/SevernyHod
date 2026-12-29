@@ -2,7 +2,6 @@ extends SceneTree
 const Person = preload("res://src/person.gd")
 const Crew = preload("res://src/crew.gd")
 const Cab = preload("res://src/cab.gd")
-const StudioView = preload("res://src/player/showcase.gd")
 var failures := 0
 var checks := 0
 
@@ -50,7 +49,7 @@ func run():
 			expect(child.skin != null and child.get_node(child.skeleton) == sk, child.name)
 	var clips = actor.animation.get_animation_list()
 	expect(clips.size() == 17, "animations")
-	for key in StudioView.NAMES:
+	for key in clips:
 		expect(key in clips, key)
 		var changed := false
 		var seed := []
@@ -72,16 +71,16 @@ func run():
 	var p = g.players[1]
 	var s = g.loco.s
 	var tests := {
-		"regulator": [1.02,0.11,0], "reverser":[1.17,0.12, -0.24],
-		"brake":[0.86,0,-1.23], "independent":[0.89,0.12,-PI/2],
-		"sander":[0.91,0.7,-PI/2], "injector":[-1.11,0,0.31],
-		"whistle":[1.13,0,-0.1], "emergency":[-0.8,0.23,PI/2],
+		"regulator":[-.57,-5.7,0], "reverser":[0,-5.7,0],
+		"brake":[.57,-5.7,0], "independent":[1.13,-5.63,0],
+		"sander":[-1.13,-5.63,0], "injector":[-1.11,0,0.31],
+		"whistle":[-.88,-5.72,0], "emergency":[-0.8,0.23,PI/2],
 		"damper":[-0.87,0,0], "door":[0.17,0.03,-0.22],
 		"emergency0":[0.92,4.19,-0.52], "fire":[0.05,0.01,0], "hopper":[-0.74,1.61,PI]
 	}
 	for key in tests:
 		var coords: Array = tests[key]
-		p.pos = Vector3(coords[0],0,coords[1])
+		p.pos = Vector3(coords[0],Crew.Ark.U if coords[1]<-4. else 0.,coords[1])
 		p.yaw = coords[2]
 		g.release(1)
 		s.door = float(key == "fire")

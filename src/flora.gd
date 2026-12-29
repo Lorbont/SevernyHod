@@ -67,7 +67,7 @@ func batch(tile,c,points,i):
 	if i<3: node.visibility_range_end=48.
 	elif i<6:
 		node.visibility_range_begin=47.
-		node.visibility_range_end=190.
+		node.visibility_range_end=540.
 	else: node.visibility_range_end=108. if i==8 else 33.
 	if i>=3: node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tile.add_child(node)
@@ -94,6 +94,7 @@ func populate(tile,c,seed_id):
 	var rng=RandomNumberGenerator.new()
 	rng.seed=Regions.roll(seed_id,c.x,c.y,15)
 	for point in Regions.trees(seed_id,c):
+		if terrain.Route.clearance(c.x*128.+point.x,c.y*128.-point.z)<8.: continue
 		var cl=terrain.climate
 		var ground_y=terrain.height(seed_id,c.x*128+point.x,c.y*128-point.z)
 		if ground_y<terrain.WATER+.16: continue
@@ -115,7 +116,6 @@ func populate(tile,c,seed_id):
 func undergrowth(tile,c,seed_id):
 	var rng=RandomNumberGenerator.new()
 	rng.seed=Regions.roll(seed_id,c.x,c.y,21)
-	var stops=Regions.nearby(seed_id,(c.y+.5)*128,110.)
 	for section in 16:
 		var cl=terrain.climate
 		var cx=c.x*128+(section%4)*32+16
@@ -129,11 +129,7 @@ func undergrowth(tile,c,seed_id):
 			var z=-(floorf(section/4.)+rng.randf())*32
 			var wx=c.x*128+x
 			if wx> -9. and wx<4.: continue
-			var clear=false
-			if wx>0 and wx<40:
-				for n in stops:
-					if absf(c.y*128-z-Regions.station(seed_id,n))<18: clear=true
-			if clear and j%3!=0: continue
+			if terrain.Route.clearance(wx,c.y*128.-z)<4.: continue
 			var shore=terrain.height(seed_id,wx,c.y*128-z)-terrain.WATER
 			if shore<-.19: continue
 			if shore<.27:
