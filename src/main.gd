@@ -16,6 +16,7 @@ var network_status := "Одиночная поездка"
 var address := "127.0.0.1"
 var packet_tick := 0
 var people := {}
+var tools_view
 var cab
 var world
 var audio
@@ -36,7 +37,7 @@ var movement := Vector2.ZERO
 var menu := false
 var help := false
 var chart := false
-var order_index := 0
+var order_index := 1
 var fire_zone := -1
 var connected := true
 var test_mode := false
@@ -100,6 +101,9 @@ func _ready():
 		cab = Cab.new()
 		add_child(cab)
 		cab.build(g)
+		if graphics:
+			tools_view=preload("res://src/wrench_view.gd").new()
+			cab.add_child(tools_view)
 	if graphics:
 		get_tree().auto_accept_quit = false
 		world = World.new()
@@ -108,6 +112,7 @@ func _ready():
 		cam = Camera3D.new()
 		add_child(cam)
 		cam.near = 0.034
+		get_viewport().size_changed.connect(resize_video)
 		apply_options()
 		cam.current = true
 		hud = Hud.new()
@@ -220,6 +225,10 @@ func send_config(config: Dictionary):
 		cab = Cab.new()
 		add_child(cab)
 		cab.build(g)
+		if graphics:
+			tools_view=preload("res://src/wrench_view.gd").new()
+			cab.add_child(tools_view)
+		if graphics: cab.set_eco(Options.eco(prefs))
 	config_ready = true
 
 
@@ -230,15 +239,18 @@ func full_state(data: Array):
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
 func frame_state(packet: PackedByteArray):
-	receive_snapshot(bytes_to_var(packet.decompress_dynamic(1048576, FileAccess.COMPRESSION_DEFLATE)))
+	var data=g.decode_frame(packet)
+	if not data.is_empty():
+		receive_snapshot(data)
 
 
 func receive_snapshot(data: Array):
 	if authority or data[5] <= last_frame_time:
 		return
+	var first_snapshot:=last_frame_time<0.
 	last_frame_time = data[5]
 	g.apply(data)
-	if packets_received==0 and g.players.has(local_id):
+	if first_snapshot and g.players.has(local_id):
 		yaw=g.players[local_id].yaw
 		pitch=g.players[local_id].pitch
 		order_index=g.loco.s.order
@@ -260,7 +272,13 @@ func action(op: String, key: String, serial: int, value: float):
 func accept_action(id, op, key, serial, value):
 	if not is_finite(value) or not g.players.has(id) or key.length() > 30 or serial < 0:
 		return
+	if op in ["take","reprint","fold","pocket","pin","reply","quick"]:
+		g.paper(id,op,serial,Crew.PRINTERS.find(key),int(value))
+		return
+	if g.players[id].reading: return
 	match op:
+		"take_tool","slot","throw_tool":
+			Crew.Kit.action(g,id,op,int(value))
 		"begin":
 			g.start(id, key, int(clampf(value, 0, 13)), serial)
 		"change":
@@ -275,6 +293,23 @@ func accept_action(id, op, key, serial, value):
 			if g.players[id].use == "":
 				g.drop(id)
 
+
+func reading()->bool:
+	return connected and g.players.has(local_id) and g.players[local_id].reading
+
+func handle_sheet(op:String,station:int=-1,choice:int=0):
+	if not connected or not g.players.has(local_id): return
+	stop_grab()
+	var ticket:int=g.loco.s.ticket
+	if reading() and not g.players[local_id].note.is_empty():
+		var copy:Array=g.players[local_id].note
+		ticket=copy[0]
+		station=copy[2]
+	var key= Crew.PRINTERS[station] if station>=0 and station<3 else ""
+	if authority:
+		accept_action(local_id,op,key,ticket,choice)
+	else:
+		action.rpc_id(1,op,key,ticket,float(choice))
 
 func send(op: String, key := "", value := 0.0):
 	if not connected:
@@ -326,6 +361,7 @@ func _physics_process(dt):
 			and not menu
 			and not help
 			and not chart
+			and not reading()
 			and not exterior
 			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		):
@@ -351,7 +387,7 @@ func _physics_process(dt):
 			if save_elapsed>=30:
 				save_world(false)
 		if online and packet_tick % 3 == 0 and multiplayer.get_peers().size() > 0:
-			var packet := var_to_bytes(g.snapshot()).compress(FileAccess.COMPRESSION_DEFLATE)
+			var packet := g.encode_frame()
 			for client in multiplayer.get_peers():
 				var connection=multiplayer.multiplayer_peer.get_peer(client)
 				if not connection or connection.get_state()!=ENetPacketPeer.STATE_CONNECTED:
@@ -363,10 +399,17 @@ func key(code):
 	return Input.is_physical_key_pressed(code)
 
 
+func resize_video():
+	Options.apply_video(prefs,get_viewport())
+
 func apply_options():
 	Options.audio(prefs)
 	var metres=Options.distance(Options.get_amount(prefs,"distance"))
-	cam.far=metres
+	resize_video()
+	var low=Options.eco(prefs)
+	cam.far=2050. if low else metres
+	world.quality(low)
+	cab.set_eco(low)
 	world.view_radius=int(metres/128.)
 	world.next_refresh=0.
 
@@ -393,6 +436,11 @@ func post_control(k:String):
 	send("begin",k,order_index if k=="telegraph" else 0)
 
 func grab(button, mode := 0):
+	if focus.begins_with("wrench"): return
+	if focus in Crew.PRINTERS:
+		var station=Crew.PRINTERS.find(focus)
+		handle_sheet("take" if g.loco.s.trays[station]!=0 else "reprint",station)
+		return
 	if focus == "rail_plan":
 		open_chart()
 		return
@@ -405,7 +453,6 @@ func grab(button, mode := 0):
 	source_button = button
 	waiting = 0.22
 	if focus=="fire": mode=1+fire_zone+(7 if button==4 else 0)
-	if focus=="telegraph": mode=order_index
 	send("begin", focus, mode)
 	if focus in Crew.INSTANT:
 		held = ""
@@ -487,6 +534,15 @@ func _input(e):
 	if e is InputEventKey and not e.echo and e.pressed and e.physical_keycode==KEY_F5:
 		save_world()
 		return
+	if not menu and reading():
+		if e is InputEventKey and not e.echo and e.pressed:
+			match e.physical_keycode:
+				KEY_N,KEY_E,KEY_ESCAPE: handle_sheet("fold")
+				KEY_X: handle_sheet("pin")
+				KEY_1,KEY_2,KEY_3: handle_sheet("reply",-1,e.physical_keycode-KEY_1+1)
+				KEY_Y: handle_sheet("reply",-1,1)
+			get_viewport().set_input_as_handled()
+		return
 	if chart:
 		if e is InputEventKey and e.pressed and not e.echo:
 			if e.physical_keycode in [KEY_M, KEY_ESCAPE, KEY_E]:
@@ -507,6 +563,9 @@ func _input(e):
 		return
 	if e is InputEventKey and not e.echo and e.pressed:
 		match e.physical_keycode:
+			KEY_N:
+				if not help and not exterior: handle_sheet("pocket")
+				return
 			KEY_M:
 				if not help and g.players.has(local_id):
 					open_chart()
@@ -520,7 +579,11 @@ func _input(e):
 						if g.at_post(local_id,"telegraph"):
 							order_index=posmod(order_index+(-1 if e.shift_pressed else 1),Crew.ORDERS.size())
 						else: message("Приказ выбирают в рубке")
-					KEY_Y: post_control("answer" if g.at_post(local_id,"answer") else "telegraph")
+					KEY_Y:
+						var station=g.post(local_id)
+						if station==0: post_control("telegraph")
+						elif station>0: handle_sheet("quick",station)
+						else: message("Воспользуйтесь телеграфом на одном из трёх постов")
 				return
 			KEY_B:
 				if not help and not exterior and held=="":
@@ -584,9 +647,21 @@ func _input(e):
 				(1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1) * (1 if key(KEY_SHIFT) else 3)
 			)
 	if e is InputEventKey and not e.echo:
-		if e.pressed and held=="" and e.physical_keycode>=KEY_0 and e.physical_keycode<=KEY_6 and g.at_post(local_id,"ignite"):
-			fire_zone=e.physical_keycode-KEY_1
-			return
+		if e.pressed and held=="" and g.players.has(local_id):
+			var player=g.players[local_id]
+			if e.physical_keycode==KEY_Q:
+				if Crew.Kit.held(player)>=0: send("throw_tool")
+				elif focus.begins_with("wrench"): send("take_tool","",int(focus.trim_prefix("wrench")))
+				else: message("Наведитесь на ключ. Ищите на полу у входа в вагон 01")
+				return
+			var digit=e.physical_keycode-KEY_0
+			var tool=player.loose>=0 or player.equipped>=0
+			if digit>=0 and digit<=6 and g.at_post(local_id,"ignite") and (digit==0 or digit>=4 or (not tool and (focus=="fire" or g.bucket.owner==local_id))):
+				fire_zone=digit-1
+				return
+			if digit>=1 and digit<=3 and (focus!="whistle" or tool):
+				send("slot","",digit-1)
+				return
 		if e.physical_keycode == KEY_F:
 			if e.pressed and focus=="fire": grab(4)
 			elif not e.pressed and source_button==4: stop_grab()
@@ -618,7 +693,7 @@ func camera_pose(p, dt):
 	if pov:
 		cam.position = eye + (-cam.basis.z) * 0.064
 		if held in Crew.ANALOG:
-			cam.look_at(g.points[held] if held in ["injector","generator","pump","compressor"] else cab.aim(held), Vector3.UP)
+			cam.look_at(g.points[held] if held in ["injector","generator","pump","compressor","divider"] else cab.aim(held), Vector3.UP)
 		return true
 	var boom: Vector3 = Vector3(0.54, 0.398, 1.59).rotated(Vector3.UP, yaw)
 	if p.pos.z > 3.78 and p.pos.z < 27.4:
@@ -647,7 +722,7 @@ func camera_pose(p, dt):
 
 
 func select_focus():
-	if exterior or menu or help or chart:
+	if exterior or menu or help or chart or reading():
 		return ""
 	if held != "":
 		return held
@@ -667,14 +742,27 @@ func select_focus():
 		):
 			continue
 		var at:Vector3=g.players[local_id].pos
+		if (k=="joint" or k.begins_with("wrench")) and not g.reachable(local_id,k): continue
 		if Crew.POINTS.has(k) and (Crew.POINTS[k].y>=Crew.Ark.U)!=(at.y>=3.): continue
 		if at.y>=3. and not g.reachable(local_id,k) and not g.at_post(local_id,k): continue
 		var point: Vector3 = cab.aim(k)
 		var d := point - cam.position
 		if d.length() > 5.45 or d.length() < 0.061:
 			continue
+		if k in Crew.PRINTERS:
+			if not g.at_post(local_id,k): continue
+			# Hit the face of the printer, including the emerging sheet.
+			var normal:Vector3=[Vector3.RIGHT,Vector3.BACK,Vector3.LEFT][Crew.PRINTERS.find(k)]
+			var ray:Vector3=-cam.basis.z
+			var dot=normal.dot(ray)
+			if dot<-.05:
+				var depth=d.dot(normal)/dot
+				var offset=ray*depth-d
+				if depth>0. and depth<4.2 and absf(offset.y)<.39 and absf(offset.dot(Vector3.UP.cross(normal)))<.354:
+					return k
+			continue
 		var angle := (-cam.basis.z).angle_to(d)
-		if k in ["injector","generator","pump","compressor"]:
+		if k in ["injector","generator","pump","compressor","divider"]:
 			angle = minf(angle, (-cam.basis.z).angle_to(g.points[k] - cam.position))
 		if k == "door" and g.loco.s.door < 0.2:
 			angle = minf(angle, (-cam.basis.z).angle_to(Vector3(0, 0.9, -0.97) - cam.position))
@@ -695,6 +783,7 @@ func _process(dt):
 	if waiting <= 0 and held != "" and p.use != held:
 		held = ""
 	var pov = camera_pose(p, dt) if graphics else false
+	cab.observer_pos=p.pos
 	cab.update(g, dt)
 	if graphics:
 		world.follow(self)
@@ -714,5 +803,6 @@ func _process(dt):
 		return
 	focus = select_focus()
 	route_view.project(self)
-	audio.update(dt)
+	tools_view.update(self,dt)
+	audio.update(dt,route_view)
 	hud.queue_redraw()

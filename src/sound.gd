@@ -48,6 +48,16 @@ func sample(kind: String, sec: float, repeat: bool):
 				v = 0.25 * sin(TAU * 825 * t + 3.1 * pulse) + 0.17 * sin(TAU * 1327 * t) + filter
 			"alarm", "emergency":
 				v = (0.54 * sin(TAU * 565 * t) + 0.29 * sin(TAU * 846 * t)) * float(fmod(t, 0.31) < 0.173)
+			"print":
+				# Feed teeth, type bars and a single end-of-line bell.
+				var age:=fmod(t,.081)
+				var pass_t:=fmod(t,.405)
+				v=(.37*white+.23*sin(TAU*645.*age))*exp(-145*age)
+				v+=filter*.18+sin(TAU*119*t)*.042
+				v+=.21*sin(TAU*288*pass_t)*exp(-27.*pass_t)
+				if t>1.47: v+=.39*sin(TAU*1210*t)*exp(-18.*(t-1.47))
+			"paper":
+				v=(.72*filter+.15*white)*sin(PI*t/sec)*(.7+.3*sin(48*t))
 			"dispatch","confirm":
 				var ring_age:=fmod(t,.25) if kind=="dispatch" else t
 				v=(.55*sin(TAU*852*ring_age)+.25*sin(TAU*1382*ring_age))*exp(-14*ring_age)
@@ -92,8 +102,8 @@ func build(g):
 	rng.seed = 83
 	for kind in ["whistle", "chuff", "hiss", "flame", "slip", "generator"]:
 		sample(kind, 1.0, true)
-	for kind in ["click", "impact", "bell","dispatch","confirm", "alarm", "emergency", "hinge", "coal"]:
-		sample(kind, {"dispatch":.49,"confirm":.38,"click": 0.16, "emergency": 1.5, "alarm": 0.9}.get(kind, 0.54), false)
+	for kind in ["click", "impact", "bell","dispatch","confirm","print","paper", "alarm", "emergency", "hinge", "coal"]:
+		sample(kind, {"print":g.PRINT_SEC,"paper":.33,"dispatch":.49,"confirm":.38,"click": 0.16, "emergency": 1.5, "alarm": 0.9}.get(kind, 0.54), false)
 	for item in [
 		["whistle", "whistle", Vector3(0, 3.8, -3.7)],
 		["flame", "flame", g.points.fire],
@@ -123,6 +133,9 @@ func effect(kind, source):
 	if kind == "hiss":
 		return
 	var at:Vector3=crew.points.get(source,Vector3.ZERO)
+	if source.begins_with("hand_"):
+		var player=crew.players.get(int(source.trim_prefix("hand_")))
+		if player: at=player.pos+Vector3.UP
 	var a = emitter(kind, at, 77)
 	if kind in ["dispatch","confirm"]: a.unit_size=8.
 	a.bus="Effects"
@@ -137,11 +150,14 @@ func volume(key, linear, dt):
 	a.volume_db = move_toward(a.volume_db, linear_to_db(maxf(0.0001, linear)), dt * 650)
 
 
-func update(dt):
+func update(dt,route_view=null):
 	if stopped:
 		return
 	clock += dt
 	var s = crew.loco.s
+	if s.leak and crew.points.has("joint"):
+		loops.leak.position=route_view.passenger(crew.points.joint)*crew.points.joint if route_view else crew.points.joint
+		loops.leak.max_distance=13.
 	loops.whistle.max_distance = (
 		crew.loco.c.audiblePlayerM * (crew.loco.c.indoorRangeFactor if s.tunnel else 1)
 	)
@@ -152,8 +168,8 @@ func update(dt):
 	volume("sand", 0.19 * float(s.sanding), dt)
 	volume("pump", 0.15 * s.flow / crew.loco.c.injectorLMin, dt)
 	volume("generator",s.voltage*.0018,dt)
-	volume("compressor",.13*minf(1.,s.pressure/8.)*s.compressor*.01 if s.air<99.9 else 0.,dt)
-	volume("leak",.52*minf(1.,s.pressure/8.) if s.leak and not s.bypass else 0.,dt)
+	volume("compressor",.13*minf(1.,s.aux_bar/8.)*s.compressor*.01 if not s.tripped[1] and s.air<99.9 else 0.,dt)
+	volume("leak",.52*minf(1.,s.line_bar/8.) if s.leak else 0.,dt)
 	volume("purge",.43*minf(1.,s.pressure/8.) if s.purge else 0.,dt)
 	volume(
 		"air",

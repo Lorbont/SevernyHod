@@ -3,7 +3,6 @@ const Regions=preload("res://src/regions.gd")
 const PATH="res://src/nature/"
 var shapes=[]
 var materials=[]
-var terrain
 var ground=ShaderMaterial.new()
 var water=ShaderMaterial.new()
 
@@ -41,107 +40,87 @@ func _init():
 			materials.append(m)
 		shapes.append(mesh)
 	make_reeds()
+	for broad in [false,true]: shapes.append(silhouette(broad))
+	for shape in shapes: heights.append(shape.get_aabb().size.y)
 
-func batch(tile,c,points,i):
-	if points.is_empty(): return
+var heights=[]
+const Terrain=preload("res://src/terrain.gd")
+
+# Two double-sided, solid-cutout tree profiles share one draw per species
+# in distant cells. No blended leaf textures or per-leaf animation there.
+func silhouette(broad:bool):
+	var vertices=PackedVector3Array()
+	var indices=PackedInt32Array()
+	var crown=Color("657349") if broad else Color("384f3b")
+	var profile=[Vector2(0,1),Vector2(.16,.88),Vector2(.24,.62),Vector2(.21,.41),Vector2(.06,.32)] if broad else [Vector2(0,1),Vector2(.108,.71),Vector2(.068,.72),Vector2(.164,.46),Vector2(.10,.51),Vector2(.212,.21)]
+	profile.append_array([Vector2(.017,.19),Vector2(.017,0)])
+	for d in [Vector3.RIGHT,Vector3.BACK]:
+		for i in profile.size():
+			var n=vertices.size()
+			for sign0 in [-1,1]:
+				vertices.append(d*profile[i].x*sign0+Vector3.UP*profile[i].y)
+			if i: indices.append_array(PackedInt32Array([n-2,n,n-1,n-1,n,n+1]))
+	var arrays=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=vertices
+	arrays[Mesh.ARRAY_INDEX]=indices
+	var result=Terrain.upload(arrays)
+	var mat=ShaderMaterial.new()
+	var shader=Shader.new()
+	shader.code="""
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform vec3 crown : source_color;
+varying vec3 tint;
+void vertex() {
+	vec3 base = mix(crown, vec3(0.55,0.60,0.64), INSTANCE_CUSTOM.y * 0.79);
+	base = mix(base,vec3(0.33,0.25,0.1),INSTANCE_CUSTOM.z);
+	tint = mix(vec3(0.08,0.06,0.04),base,smoothstep(0.15,0.6,VERTEX.y));
+	tint *= 1.0 - 0.7 * INSTANCE_CUSTOM.w;
+}
+void fragment(){ ALBEDO=tint; }
+"""
+	mat.shader=shader
+	mat.set_shader_parameter("crown",crown)
+	result.surface_set_material(0,mat)
+	return result
+
+func add_batch(tile,data,eco):
+	var i:int=data[0]
 	var mm=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_custom_data=true
 	mm.mesh=shapes[i]
-	mm.instance_count=points.size()
-	var h=mm.mesh.get_aabb().size.y
-	for j in points.size():
-		var p:Vector3=points[j]
-		var phase=(p.x+c.x*128)*.145+(p.z-c.y*128)*.07
-		var size=p.y/h
-		p.y=terrain.height(terrain.world_id,c.x*128+p.x,c.y*128-p.z)
-		p=terrain.Route.local(terrain.world_id,c,p)
-		p.y-=.11 if i<6 else .018
-		mm.set_instance_transform(j,Transform3D(Basis(Vector3.UP,p.x*7.).scaled(Vector3.ONE*size),p))
-		var cl=terrain.climate
-		var m=cl.cover(cl.sample(c.x*128+p.x,c.y*128-p.z,p.y+1.86))
-		mm.set_instance_custom_data(j,Color(phase,m.r,m.b,m.a))
+	mm.instance_count=data[1].size()/16
+	mm.buffer=data[1]
 	var node=MultiMeshInstance3D.new()
 	node.multimesh=mm
 	node.extra_cull_margin=1.
-	if i<3: node.visibility_range_end=48.
+	if i<3: node.visibility_range_end=42. if eco else 48.
 	elif i<6:
-		node.visibility_range_begin=47.
+		node.visibility_range_begin=41. if eco else 47.
 		node.visibility_range_end=540.
-	else: node.visibility_range_end=108. if i==8 else 33.
-	if i>=3: node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	elif i<9: node.visibility_range_end=86. if i==8 else (30. if eco else 33.)
+	if i>=3 or eco: node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tile.add_child(node)
 
-func populate(tile,c,seed_id):
+func surface(tile,c,data):
 	var soil=MeshInstance3D.new()
-	ground.set_shader_parameter("water_level",terrain.WATER)
-	var liquid=MeshInstance3D.new()
-	soil.mesh=terrain.mesh(seed_id,c,liquid)
+	ground.set_shader_parameter("water_level",Terrain.WATER)
+	soil.mesh=Terrain.upload(data[0])
 	soil.material_override=ground
 	soil.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tile.add_child(soil)
-	if liquid.mesh:
-		water.set_shader_parameter("water_level",terrain.WATER)
+	if data[1]:
+		var liquid=MeshInstance3D.new()
+		liquid.mesh=Terrain.upload(data[1])
+		water.set_shader_parameter("water_level",Terrain.WATER)
 		var local_water=water.duplicate()
-		local_water.set_shader_parameter("datum",terrain.WATER-terrain.Route.rise(c.y*128.))
+		local_water.set_shader_parameter("datum",Terrain.WATER-Terrain.Route.rise(c.y*128.))
 		liquid.material_override=local_water
 		liquid.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		tile.add_child(liquid)
-		shoreline(tile,c,seed_id)
-	else:
-		liquid.free()
-	var groups={}
-	var rng=RandomNumberGenerator.new()
-	rng.seed=Regions.roll(seed_id,c.x,c.y,15)
-	for point in Regions.trees(seed_id,c):
-		if terrain.Route.clearance(c.x*128.+point.x,c.y*128.-point.z)<8.: continue
-		var cl=terrain.climate
-		var ground_y=terrain.height(seed_id,c.x*128+point.x,c.y*128-point.z)
-		if ground_y<terrain.WATER+.16: continue
-		var v=cl.sample(c.x*128+point.x,c.y*128-point.z,ground_y+1.86)
-		var m=cl.cover(v)
-		var density=(1.-m.b*.94)*(1.-v.z*.68)*(1.-m.g*.35)*(1.-m.r*.32)
-		if rng.randf()>lerpf(density,.27,m.a): continue
-		var id=rng.randi_range(0,1)
-		if rng.randf()<.76*(1.-cl.conifers(v))*(1.-v.z)* (1.-m.a): id=2
-		point.y*=1.-m.g*.28-m.a*.33
-		var quadrant=floori(point.x/32)+4*floori(-point.z/32)
-		var key=id+quadrant*3
-		if not groups.has(key): groups[key]=[]
-		groups[key].append(point)
-	for key in groups:
-		batch(tile,c,groups[key],key%3)
-		batch(tile,c,groups[key],key%3+3)
 
-func undergrowth(tile,c,seed_id):
-	var rng=RandomNumberGenerator.new()
-	rng.seed=Regions.roll(seed_id,c.x,c.y,21)
-	for section in 16:
-		var cl=terrain.climate
-		var cx=c.x*128+(section%4)*32+16
-		var cz=c.y*128+floori(section/4.)*32+16
-		var v=cl.sample(cx,cz,terrain.height(seed_id,cx,cz)+1.86)
-		var m=cl.cover(v)
-		var grass=[]
-		var ferns=[]
-		for j in int((35.+m.b*51.+m.g*19.)*(1.-m.r*.92)*(1.-m.a*.97)*(1.-v.z*.64)):
-			var x=(section%4+rng.randf())*32
-			var z=-(floorf(section/4.)+rng.randf())*32
-			var wx=c.x*128+x
-			if wx> -9. and wx<4.: continue
-			if terrain.Route.clearance(wx,c.y*128.-z)<4.: continue
-			var shore=terrain.height(seed_id,wx,c.y*128-z)-terrain.WATER
-			if shore<-.19: continue
-			if shore<.27:
-				for k in 6:
-					grass.append(Vector3(x+rng.randf_range(-.48,.48),rng.randf_range(.54,1.08),z+rng.randf_range(-.48,.48)))
-				continue
-			if rng.randf()<(.2+.42*m.g)*(1.-m.b): ferns.append(Vector3(x,rng.randf_range(.33,.77),z))
-			else:
-				for k in 3:
-					grass.append(Vector3(x+rng.randf_range(-1.,1.),rng.randf_range(.21,.57)*(1.+m.b*.55),z+rng.randf_range(-1.,1.)))
-		batch(tile,c,grass,6)
-		batch(tile,c,ferns,7)
 
 func make_reeds():
 	var st=SurfaceTool.new()
@@ -184,20 +163,3 @@ func make_reeds():
 	mesh.surface_set_material(0,mat)
 	shapes.append(mesh)
 	materials.append(mat)
-
-func shoreline(tile,c,seed_id):
-	var h=terrain.grid(seed_id,c)
-	var rng=RandomNumberGenerator.new()
-	rng.seed=Regions.roll(seed_id,c.x,c.y,82)
-	var patches=[]
-	for row in terrain.N:
-		for col in terrain.N:
-			var i=(row+1)*terrain.STRIDE+col+1
-			var a=h[i]-terrain.WATER
-			if absf(a)>.28 or rng.randf()>.45: continue
-			for j in 3:
-				var x=col*terrain.STEP+rng.randf_range(-1.,1.)
-				var z=row*terrain.STEP+rng.randf_range(-1.,1.)
-				if absf(terrain.height(seed_id,c.x*128+x,c.y*128+z)-terrain.WATER)<.3:
-					patches.append(Vector3(x,rng.randf_range(.98,1.84),-z))
-	batch(tile,c,patches,8)

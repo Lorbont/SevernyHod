@@ -4,6 +4,19 @@ const Regions=preload("res://src/regions.gd")
 var tiles:={}
 var flora=preload("res://src/flora.gd").new()
 var seed_id:=-1
+var horizon
+var eco:=false
+const Scenery=preload("res://src/scenery.gd")
+const SLICE_USEC=1650
+var jobs:={}
+var wanted:={}
+var sleeping:={}
+var uploads:=[]
+var stream_usec:=0
+var cache_hits:=0
+var grasses={}
+var last_plan=[]
+
 var next_refresh:=-1.0
 const Route=preload("res://src/route.gd")
 var tunnel
@@ -17,6 +30,9 @@ var tick := 0.0
 
 
 func build():
+	horizon=preload("res://src/horizon.gd").new()
+	add_child(horizon)
+	horizon.visible=false
 	var env = Environment.new()
 	var atmosphere = Sky.new()
 	var sky = ProceduralSkyMaterial.new()
@@ -97,6 +113,7 @@ func update(g, dt):
 		weather(g)
 		next_refresh=tick+.25
 	stream(g)
+	if eco: horizon.follow(g,observer)
 	update_boards(g)
 	for c in tiles:
 		tiles[c].position=Route.tile(seed_id,c,pos)
@@ -115,42 +132,182 @@ var view_radius=2
 var pending=[]
 var observer=Vector3.ZERO
 
-func refresh(g):
-	flora.terrain=g.terrain
-	var center=Regions.cell(observer,g.loco.s.position)
-	var wanted={}
-	var changed=seed_id!=g.world_seed
-	pending.clear()
-	for radius in range(view_radius+1):
-		for i in range(-radius,radius+1):
-			for j in range(-radius,radius+1):
-				var c=center+Vector2i(i,j)
-				if wanted.has(c): continue
-				wanted[c]=radius
-				if changed or not tiles.has(c): pending.append(c)
-	for c in tiles.keys():
-		if changed or not wanted.has(c):
-			tiles[c].queue_free()
-			tiles.erase(c)
-		elif wanted[c]>=2 and tiles[c].has_node("Undergrowth"):
-			tiles[c].get_node("Undergrowth").queue_free()
-	seed_id=g.world_seed
+func quality(enabled:bool):
+	eco=enabled
+	horizon.visible=eco
+	sun.directional_shadow_max_distance=15. if eco else 33.
+	next_refresh=0.
 
-func stream(g):
-	var center=Regions.cell(observer,g.loco.s.position)
-	if not pending.is_empty():
-		var c=pending.pop_front()
-		tiles[c]=make_tile(c)
-	for c in tiles:
-		if abs(c.x-center.x)>1 or abs(c.y-center.y)>1 or tiles[c].has_node("Undergrowth"): continue
-		var patch=group(tiles[c])
-		patch.name="Undergrowth"
-		flora.undergrowth(patch,c,seed_id)
-		break
+func refresh(g):
+	var radius=view_radius
+	var fwd=Rail.direction(g)
+	# Centre on the consist, not on the player crossing the centre aisle.
+	var n:float=g.loco.s.position+Regions.RAMP-10.
+	var center=Vector2i(roundi(observer.x/128.),roundi(n/128.))
+	var plan=[center,fwd,radius,g.world_seed,eco]
+	if last_plan==plan: return
+	last_plan=plan
+	if seed_id!=g.world_seed:
+		for node in tiles.values(): node.queue_free()
+		for node in sleeping.values(): node.queue_free()
+		sleeping.clear()
+		tiles.clear()
+		seed_id=g.world_seed
+	wanted.clear()
+	grasses.clear()
+	pending.clear()
+	var priorities={}
+	# Keep both sides of a junction. Backwards travel reverses the longer
+	# look-ahead; no switch operation invalidates the static terrain.
+	var lateral=mini(radius,3) if eco else radius
+	var back=mini(radius,2) if eco else radius
+	for y in range(-back,radius+1):
+		for x in range(-lateral,lateral+1):
+			var c=center+Vector2i(x,y*fwd)
+			var dx=c.x+.5-observer.x/128.
+			var dy=c.y+.5-n/128.
+			var d2=dx*dx+dy*dy
+			if eco and d2>float(radius+.55)**2 and d2>2.6: continue
+			var tier=0 if eco and d2>4.5 else 1
+			if sleeping.has(c):
+				tiles[c]=sleeping[c]
+				tiles[c].visible=true
+				sleeping.erase(c)
+				cache_hits+=1
+			wanted[c]=tier
+			var priority=d2+(.62 if dy*fwd<0 else 0.)
+			if not tiles.has(c) or tiles[c].get_meta("tier")!=tier or tiles[c].get_meta("eco")!=eco:
+				priorities[Vector3i(c.x,c.y,tier)]=priority
+			if d2<2.95:
+				grasses[c]=true
+				if not tiles.has(c) or not tiles[c].has_node("Undergrowth") or tiles[c].get_meta("eco")!=eco:
+					priorities[Vector3i(c.x,c.y,2)]=priority+4.
+			elif tiles.has(c): remove_grass(tiles[c])
+	for c in tiles.keys():
+		if not wanted.has(c):
+			sleeping[c]=tiles[c]
+			tiles[c].visible=false
+			tiles.erase(c)
+	pending=priorities.keys()
+	pending.sort_custom(func(a,b):return priorities[a]<priorities[b])
+
+func remove_grass(tile):
+	var old=tile.get_node_or_null("Undergrowth")
+	if old:
+		tile.remove_child(old)
+		old.queue_free()
+
+func valid(job)->bool:
+	return job.seed_id==seed_id and job.eco==eco and wanted.has(job.cell) and (wanted[job.cell]==job.tier or (job.tier==2 and grasses.has(job.cell)))
+
+func stream(_g):
+	var start=Time.get_ticks_usec()
+	var deadline=start+SLICE_USEC
+	# Only read job results after the worker has completed. Canceled tasks
+	# finish off-tree and their output is discarded on the main thread.
+	for key in jobs.keys():
+		var job=jobs[key]
+		if not WorkerThreadPool.is_task_completed(job.task): continue
+		WorkerThreadPool.wait_for_task_completion(job.task)
+		jobs.erase(key)
+		if valid(job): uploads.append(job)
+	var limit=mini(2,maxi(1,OS.get_processor_count()-1))
+	while jobs.size()<limit and pending and uploads.size()<4:
+		var k:Vector3i=pending.pop_front()
+		if jobs.has(k):
+			if not valid(jobs[k]):
+				pending.push_front(k)
+				break
+			continue
+		if uploads.any(func(j): return j.cell==Vector2i(k.x,k.y) and j.tier==k.z and valid(j)): continue
+		var cell=Vector2i(k.x,k.y)
+		var job=Scenery.new()
+		job.seed_id=seed_id
+		job.cell=cell
+		job.tier=k.z
+		job.needs_rails=not tiles.has(cell) and cell.x<=0
+		job.eco=eco
+		job.heights=flora.heights
+		job.task=WorkerThreadPool.add_task(job.bake,false,"Landscape")
+		jobs[k]=job
+	if sleeping.size()>10:
+		var retired=sleeping.keys()[0]
+		sleeping[retired].queue_free()
+		sleeping.erase(retired)
+	while uploads and Time.get_ticks_usec()<deadline:
+		var job=uploads.front()
+		if not valid(job):
+			if job.node: job.node.free()
+			uploads.pop_front()
+			continue
+		if job.tier==2 and (not tiles.has(job.cell) or tiles[job.cell].get_meta("eco")!=eco):
+			uploads.pop_front()
+			last_plan=[]
+			continue
+		if install(job): uploads.pop_front()
+	stream_usec=Time.get_ticks_usec()-start
+
+func install(job)->bool:
+	var c:Vector2i=job.cell
+	if not job.node:
+		job.node=Node3D.new()
+		if job.tier!=2: flora.surface(job.node,c,job.surface)
+		return false
+	if job.index<job.batches.size():
+		flora.add_batch(job.node,job.batches[job.index],eco)
+		job.index+=1
+		return false
+	if job.tier==2:
+		remove_grass(tiles[c])
+		job.node.name="Undergrowth"
+		tiles[c].add_child(job.node)
+		return true
+	# Keep track, signals and switch handles independent of terrain LOD.
+	if not tiles.has(c):
+		if c.x<=0 and not job.needs_rails:
+			job.node.free()
+			last_plan=[]
+			return true
+		if c.x<=0 and job.phase<job.railsets.size():
+			if job.phase==0:
+				var assembly=group(job.node)
+				assembly.name="Track"
+			var row=job.railsets[job.phase]
+			track_batch(job.node.get_node("Track"),row[0],row[1],row[2])
+			job.phase+=1
+			return false
+		var root=group(self)
+		tiles[c]=root
+		if job.node.has_node("Track"):
+			var rails=job.node.get_node("Track")
+			job.node.remove_child(rails)
+			root.add_child(rails)
+		if c.x==0:
+			poles_and_stops(root,c)
+			build_signals(root,c)
+		if c.x<=0: build_lines(root,c)
+	var tile=tiles[c]
+	var old=tile.get_node_or_null("Terrain")
+	if old:
+		tile.remove_child(old)
+		old.queue_free()
+	if tile.get_meta("eco",eco)!=eco: remove_grass(tile)
+	tile.set_meta("tier",job.tier)
+	tile.set_meta("eco",eco)
+	job.node.name="Terrain"
+	tile.add_child(job.node)
+	return true
+
+func _exit_tree():
+	for job in jobs.values(): WorkerThreadPool.wait_for_task_completion(job.task)
+	jobs.clear()
+	for job in uploads:
+		if job.node: job.node.free()
+	uploads.clear()
 
 func follow(game):
 	var g=game.g
-	observer=g.players[game.local_id].pos+Vector3.RIGHT*g.Rail.shift(g)
+	observer=Vector3(g.Rail.shift(g),0,0)
 
 # Static positions in rail chainage, reused while chunks stream underneath them.
 # White discs mark a change; amber plates announce reductions on approach.
@@ -215,7 +372,7 @@ func update_boards(g):
 			boards[k][0].queue_free()
 			boards.erase(k)
 
-func build_signals_and_bridges(tile,c):
+func build_signals(tile,c):
 	var start=c.y*128.
 	for cycle in range(floori(start/1800.),floori((start+128)/1800.)+1):
 		for branch in Route.branches(seed_id,cycle):
@@ -232,38 +389,10 @@ func build_signals_and_bridges(tile,c):
 				pair.append(arm)
 			levers[int(branch.x)]=pair
 			plaque(lever,Vector3(0,1.82,.22),"J",.48)
-	for j in 128:
-		var n=start+j
-		var gap=flora.terrain.river_gap(seed_id,0,n)
-		if gap>24.: continue
-		var frame=Route.pose(seed_id,start-Regions.RAMP,-j-.5,.5)
-		var deck=group(tile)
-		deck.transform=frame.translated_local(Vector3(0,-1.86,-j-.5))
-		for s in [-1,1]:
-			box(deck,Vector3(s*2.37,-.26,0),Vector3(.32,.68,1.03),IRON)
-			box(deck,Vector3(s*2.43,1,0),Vector3(.09,.1,1.04),RIM)
-			if j%4==0: box(deck,Vector3(s*2.42,.51,0),Vector3(.11,1.1,.11),RIM)
-			if j%12==0:
-				var pier=Route.rise(n)+4.
-				cyl(deck,Vector3(s*1.75,-pier*.5,0),.39,pier,"675d54")
-			if j%4==0: rod(deck,Vector3(s*2.42,0,0),Vector3(s*2.42,1,-4),.065,IRON)
-		batch(deck)
 
-func make_tile(c:Vector2i):
-	var tile=group(self)
-	flora.populate(tile,c,seed_id)
-	if c.x==0:
-		build_track(tile,c)
-		build_signals_and_bridges(tile,c)
-	if c.x<=0: build_lines(tile,c)
-	return tile
-
-# Each 128 m strip owns at most two parallel lines plus a diverging segment.
 func build_lines(tile,c):
 	var start=c.y*128.
 	var root=group(tile,Vector3.LEFT*c.x*128.)
-	for junction in Route.lines_in(c):
-		build_siding(root,Vector3(junction,1.e12,0),start)
 	var center=floori((start+128.-1330.)/1800.)*1800.+1330.
 	if center<start or center>=start+128.: return
 	for lane in range(maxi(0,-2*c.x-1),-2*c.x+1):
@@ -317,6 +446,7 @@ func weather(g):
 	tint=tint.lerp(Color("92a5bf"),v.z).lerp(Color("99857b"),m.a).lerp(Color("dbe7f8"),m.r)
 	fog.fog_light_color=tint
 	fog.fog_density=(.008+m.g*.014+m.a*.009+m.r*.006)*2./view_radius
+	if eco: fog.fog_density*=.86
 	fog.sky.sky_material.sky_horizon_color=tint
 	sun.light_color=Color("ffdeb0").lerp(Color("d5e5ff"),maxf(m.r,v.z))
 	sun.light_energy=.68-.28*m.g-.36*m.a-.16*m.r
@@ -325,7 +455,7 @@ func weather(g):
 	snow.visible=blowing
 	snow.emitting=blowing
 	if blowing:
-		snow.amount_ratio=m.r
+		snow.amount_ratio=m.r*(.4 if eco else 1.)
 		snow.global_position=eye+Vector3(-3,6,0)
 	for mat in flora.materials:
 		mat.set_shader_parameter("wind",1.+m.r*.9+m.b*.48+v.z*.38)
@@ -344,27 +474,12 @@ func track_batch(tile,poses:Array,size:Vector3,col):
 	field.multimesh=mm
 	tile.add_child(field)
 
-func build_track(tile,c):
+func poles_and_stops(tile,c):
 	var origin=Route.offset(seed_id,c.y*128.)
-	var rails=[]
-	var sleepers=[]
-	var bed=[]
-	for i in 128:
-		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,-i-.5,.5)
-		for side in [-1,1]:
-			rails.append(frame.translated_local(Vector3(side*1.14,-1.505,-i-.5)))
-		bed.append(frame.translated_local(Vector3(0,-1.78,-i-.5)))
-	for i in 160:
-		var z=-.8*i
-		var frame=Route.pose(seed_id,c.y*128.-Regions.RAMP,z,.4)
-		sleepers.append(frame.translated_local(Vector3(0,-1.623,z)))
-	track_batch(tile,rails,Vector3(.117,.128,1.012),RIM)
-	track_batch(tile,bed,Vector3(4.93,.28,1.018),"635d52")
-	track_batch(tile,sleepers,Vector3(3.43,.157,.226),"453934")
 	var start=c.y*128.
 	for cycle in range(floori(start/1800.),floori((start+128.)/1800.)+1):
 		for branch in Route.branches(seed_id,cycle):
-			if branch.z>0: build_siding(tile,branch,start)
+			if branch.z>0: buffer_stop(tile,branch,start)
 	var poles=group(tile)
 	for i in 4:
 		var z=-32.*i
@@ -382,36 +497,7 @@ func build_track(tile,c):
 			rod(poles,pole.transform*Vector3(x,4.44,0),end+Route.tangent(seed_id,n+32.).x*x+Vector3.UP*4.44,.022,BLACK,5)
 	batch(poles)
 
-func build_siding(tile,branch:Vector3,origin:float):
-	var rails=[]
-	var sleepers=[]
-	var bed=[]
-	var lower=maxf(branch.x,origin)
-	var upper=minf(branch.y,origin+128.)
-	if lower>=upper: return
-	var a=Route.branch_point(seed_id,branch,lower,origin)
-	for i in range(int(lower),int(upper)):
-		var b=Route.branch_point(seed_id,branch,i+1.,origin)
-		var chord=b-a
-		var basis=Basis.looking_at(chord,Vector3.UP)
-		var mid=(a+b)*.5
-		var stretch=basis.scaled_local(Vector3(1,1,chord.length()))
-		var x=absf(Route.lateral(branch,i+.5))
-		if x>.07 or i>=branch.y:
-			for side in [-1,1]:
-				rails.append(Transform3D(stretch,mid+basis*Vector3(side*1.14,-1.501,0)))
-			bed.append(Transform3D(stretch,mid+basis*Vector3(0,-1.79,0)))
-		a=b
-	for i in 160:
-		var n=origin+i*.8
-		if n<lower or n>=upper or (n<branch.y and absf(Route.lateral(branch,n))<1.): continue
-		var pt=Route.branch_point(seed_id,branch,n,origin)
-		var direction=Route.branch_point(seed_id,branch,n+.4,origin)-pt
-		sleepers.append(Transform3D(Basis.looking_at(direction,Vector3.UP),pt+Vector3.DOWN*1.635))
-	var steel=RIM if branch.z==0. else "794e38"
-	track_batch(tile,rails,Vector3(.117,.128,1.016),steel)
-	track_batch(tile,bed,Vector3(4.93,.28,1.022),"645c50")
-	track_batch(tile,sleepers,Vector3(3.43,.157,.226),"49392e")
+func buffer_stop(tile,branch:Vector3,origin:float):
 	if branch.z>0 and branch.y>origin and branch.y<=origin+128.:
 		var stop=group(tile)
 		stop.position=Route.branch_point(seed_id,branch,branch.y,origin)

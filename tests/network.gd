@@ -8,6 +8,7 @@ var saw_both := false
 var saw_conflict := false
 var saw_stop := false
 var saw_rejoin := false
+var expected_peers := 2
 var previous_peers := 0
 var remote_poses := {}
 
@@ -50,8 +51,8 @@ func monitor():
 			var grip = actor.sockets["Grip_R" if p.arm else "Grip_L"]
 			if grip.global_position.distance_to(handle) < 0.055:
 				remote_poses[p.use] = actor.active
-	if g.players.size() == 2:
-		if previous_peers == 1 and saw_both:
+	if g.players.size() == expected_peers:
+		if previous_peers == expected_peers-1 and saw_both:
 			saw_rejoin = true
 		saw_both = true
 	previous_peers = g.players.size()
@@ -99,7 +100,8 @@ func run(root, args):
 					saw_conflict = true
 		)
 	var start = Time.get_ticks_msec()
-	while g.players.size() < 2 or not game.connected or (not game.authority and game.packets_received == 0):
+	expected_peers=3 if "--trio" in args else 2
+	while g.players.size() < expected_peers or not game.connected or (not game.authority and game.packets_received == 0):
 		if Time.get_ticks_msec() - start > 12000:
 			printerr("FAIL network startup")
 			tree.quit(1)
@@ -112,6 +114,9 @@ func run(root, args):
 		var stoker = g.players.values().filter(func(player): return player.slot == 1).front()
 		var bridge := Vector3(0, 3.26, -5.84)
 		var boiler := Vector3(-1.11, 0, 0)
+		if expected_peers==3:
+			var mechanic=g.players.values().filter(func(player):return player.slot==2).front()
+			mechanic.pos=Vector3(0,0,7.14)
 		driver.pos = bridge
 		stoker.pos = boiler
 		await pause(1.65)
@@ -124,7 +129,9 @@ func run(root, args):
 		s.pressure = 12.0
 		await pause(2.4)
 		check(s.signals == 1, "one whistle")
-		check(s.order==4 and s.reply==4 and s.ack,"telegraph acknowledged")
+		check(s.order==6 and s.responses[1]==1,"telegraph acknowledged")
+		if expected_peers==3:
+			check(s.responses[2]==2 and not s.pins[2].is_empty(),"mechanic ready and pinned")
 		check(s.damper == 80 and s.regulator == 95, "server controls")
 		check(saw_conflict, "same lever conflict")
 		await pause(3.8)
@@ -145,26 +152,38 @@ func run(root, args):
 		await pause(0.32)
 		if slot == 0:
 			game.seq+=1
-			game.send("begin","telegraph",4)
+			game.send("begin","telegraph",6)
 			await use_control("reverser", 100, 1.05)
 			await use_control("regulator", 95, 1.57)
-			check(g.loco.s.reply==4 and g.loco.s.ack,"received reply")
 			await use_control("whistle", 0, 0.5)
 			await pause(1)
+			check(g.loco.s.responses[1]==1,"received reply")
+			if expected_peers==3:
+				check(g.loco.s.responses[2]==2,"second reply")
 			await use_control("sander", 0, 0.66)
 			await use_control("reverser", -50, 0.73)
 			await use_control("brake", 51, 0.87)
 			await use_control("independent", 36, 0.72)
 			await pause(4.2)
+		elif slot==2:
+			await pause(2.24)
+			check(g.loco.s.trays[2]==1,"mechanic print")
+			game.handle_sheet("take",2)
+			await pause(.38)
+			check(game.reading() and g.players[game.local_id].note[2]==2,"mechanic reading")
+			game.handle_sheet("reply",-1,2)
+			game.handle_sheet("pin")
+			await pause(.4)
+			check(not game.reading() and not g.loco.s.pins[2].is_empty(),"pin synced")
+			await pause(9.7)
 		else:
 			await use_control("damper", 42, 0.83)
-			check(g.loco.s.order==4 and not g.loco.s.ack,"received dispatch")
-			game.seq+=1
-			game.send("begin","answer",0)
+			check(g.loco.s.order==6 and g.loco.s.responses[1]==0,"received dispatch")
 			await pause(0.72)
 			await use_control("regulator", -54, 0.18)
 			await pause(0.35)
 			await use_control("injector", 55, 1.08)
+			game.handle_sheet("quick",1)
 			await pause(4.49)
 			await use_control("emergency", 0, 0.64)
 			await pause(0.25)

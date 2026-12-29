@@ -68,7 +68,7 @@ func build(root):
 	msg.add_theme_color_override("font_color", MUTE)
 	v.add_child(msg)
 	save_button=button(v,"Сохранить поездку    F5",func(): game.save_world())
-	button(v,"Звук и дальность прорисовки",func(): settings_page(true))
+	button(v,"Звук и графика",func(): settings_page(true))
 	build_options()
 	button(v, "Вернуться в игру    Esc", func(): game.set_menu(false))
 	button(v, "В главное меню", func(): game.return_to_title())
@@ -106,6 +106,14 @@ func settings_page(open:bool):
 	popup.reset_size()
 	popup.position=(size-popup.size)*.5
 
+func update_video_buttons():
+	var eco=Options.eco(game.prefs)
+	options_panel.get_node("Profile").text="Intel UHD 620    ·    "+("Вкл" if eco else "Выкл")
+	var scale_button=options_panel.get_node("Scale")
+	scale_button.visible=eco
+	scale_button.text="Масштаб 3D    ·    %d %%    /    до 720p"%Options.scale_percent(game.prefs)
+	popup.reset_size()
+
 func build_options():
 	options_panel=VBoxContainer.new()
 	options_panel.custom_minimum_size.x=398
@@ -113,6 +121,17 @@ func build_options():
 	popup.add_child(options_panel)
 	for key in Options.LABELS:
 		add_setting(key)
+	button(options_panel,"",func():
+		game.prefs.set_value("game","uhd620",not Options.eco(game.prefs))
+		game.apply_options()
+		update_video_buttons()
+	).name="Profile"
+	button(options_panel,"",func():
+		Options.cycle_scale(game.prefs)
+		game.apply_options()
+		update_video_buttons()
+	).name="Scale"
+	update_video_buttons()
 	button(options_panel,"Назад",func(): settings_page(false))
 	options_panel.hide()
 
@@ -188,6 +207,8 @@ func badge(x, y, w, txt):
 const Chart = preload("res://src/rail_chart.gd")
 var chart_view = Chart.new()
 var station_ui = preload("res://src/station_ui.gd").new()
+const Dispatch = preload("res://src/dispatch_ui.gd")
+var dispatch = Dispatch.new()
 
 func _draw():
 	if not game:
@@ -198,6 +219,12 @@ func _draw():
 	if game.menu:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("2a211aa2"))
 		popup.position = (size - popup.size) * 0.5
+		return
+	var local=g.players.get(game.local_id)
+	if local and local.reading and not local.note.is_empty():
+		dispatch.read_order(self,game,local)
+		if expiry>Time.get_ticks_msec()*.001:
+			badge(mid.x-260,mid.y-435,520,note)
 		return
 	if game.chart:
 		chart_view.render(self,g,mid)
@@ -245,6 +272,7 @@ func _draw():
 	if g.players.has(game.local_id):
 		var player = g.players[game.local_id]
 		station_ui.render(self,game,player)
+		dispatch.overview(self,game,player)
 		var climate=g.terrain.climate
 		var zone=climate.at(g,player.pos)
 		text_at(Vector2(size.x-254,111),"%s   ·   %+d °C"%[climate.NAMES[climate.biome(zone)],roundi(6.+zone.x*38.)],16,CREAM)
@@ -254,12 +282,17 @@ func _draw():
 			badge(28,149,307,"Выносливость   %d %%"%player.stamina)
 		if g.bucket.owner == game.local_id:
 			badge(28,size.y-112,288,"Ведро   %.1f кг      G   Поставить"%g.bucket.kg)
+		if not game.exterior:
+			quick_slots(player,mid)
 		if game.focus == "rail_plan":
-			badge(mid.x-195,size.y-67,390,"E    Развернуть путевую схему")
+			badge(mid.x-195,size.y-130,390,"E    Развернуть путевую схему")
 		elif game.focus != "":
 			hint(player,g,mid)
 		elif not game.exterior:
-			badge(mid.x-255,size.y-67,510,deck_hint(g,player.pos))
+			var label=deck_hint(g,player.pos)
+			if player.loose>=0: label="Ключ   ·   1–3   Назначить в слот    /    Q   Бросить"
+			elif player.equipped>=0: label="Ключ   ·   %d   Убрать    /    Q   Бросить"%(player.equipped+1)
+			badge(mid.x-255,size.y-130,510,label)
 		else:
 			badge(mid.x-155,size.y-67,310,"%.1f км/ч   ·   %+.1f ‰"%[absf(s.speed)*3.6,s.grade])
 	badge(28,size.y-67,140,"F1    Памятка")
@@ -306,24 +339,63 @@ func deck_hint(g,pos:Vector3) -> String:
 	return "Котельная    ·    Выход в рубку по лестницам у бункера"
 
 
+func quick_slots(player,mid):
+	for i in 3:
+		var active=player.equipped==i
+		var loaded=player.slots[i]>=0
+		var col=Color("f7d99a") if active else GOLD
+		var pt=Vector2(mid.x-110+i*76,size.y-79)
+		var r=Rect2(pt,Vector2(68,58))
+		panel(r)
+		if active or (player.loose>=0 and not loaded):
+			draw_rect(r,col if active else Color("ad946c"),false,2.)
+		if active: draw_rect(Rect2(pt+Vector2(0,55),Vector2(68,3)),col)
+		text_at(pt+Vector2(6,19),str(i+1),15,col)
+		if loaded:
+			var a=pt+Vector2(24,43)
+			var b=pt+Vector2(48,18)
+			draw_line(a,b,CREAM,6,true)
+			draw_line(a.lerp(b,.12),a.lerp(b,.56),Color("93593e"),4,true)
+			draw_arc(b,7.5,-.05,4.52,20,CREAM,4.5,true)
+			draw_arc(a,4.,0,TAU,16,CREAM,2.,true)
+			draw_circle(a,2.5,Color("3b3028"))
+		else:
+			draw_line(pt+Vector2(28,31),pt+Vector2(40,31),MUTE,1.)
+
 func hint(player, g, mid):
 	var k: String = game.focus
+	if k in station_ui.CONTROLS:
+		station_ui.mechanism(self,game,player,k)
+		return
+	if k=="pressure" and player.pos.y>3.:
+		return
 	var key: String = "emergency" if k.begins_with("emergency") else k
 	var s = g.loco.s
 	var title: String = Crew.LABELS.get(key, key)
 	var sub := ""
 	var value := ""
-	if k in Crew.ANALOG:
+	if k.begins_with("wrench"):
+		title="Разводной ключ"
+		sub="Q    Поднять в руку     /     1–3    Назначить в слот" if Crew.Kit.held(player)<0 else "Q    Бросить ключ из руки"
+	elif k=="joint":
+		value="%.1f бар"%s.line_bar
+		sub=Crew.Pipes.blocked(s,Crew.Pipes.PIPE)
+		if sub=="": sub="Зажмите E или ЛКМ на 3 с, чтобы затянуть гайку" if Crew.Kit.held(player)>=0 else "Возьмите разводной ключ в руку"
+	elif k in Dispatch.KEYS:
+		sub=dispatch.printer_hint(g,k)
+		if not g.reachable(game.local_id,k):
+			sub="Подойдите к телеграфу"
+	elif k in Crew.ANALOG:
 		value = "%.1f %%" % s[k]
 		if k == "reverser":
 			value += "    /    отсечка %.1f %%" % s.cutoff
 		if k == "injector":
 			value += "    /    %.1f л/мин" % s.flow
 		sub = "Удерживайте E или ЛКМ   ·   Мышь ↕   ·   Shift для точности"
-		if k=="damper" and not s.lit:
+		if s.ticket and k in ["damper","reverser","regulator","brake"]:
+			sub="Зажмите E и двигайте мышью ↕. Учитывайте приказ № %04d."%s.ticket
+		elif k=="damper" and not s.lit:
 			sub = "Зажмите E, поднимите до 80 %    ·    R   Розжиг при закрытой дверце"
-		elif k in ["generator","pump","compressor"]:
-			sub = "При 8 бар откройте на 60–80 %    ·    Удерживайте E и двигайте мышью"
 		elif k=="reverser" and s.reverser==0 and s.speed==0:
 			sub = "Зажмите E, ведите мышь вверх до +70 %    ·    Откройте тягу слева"
 	elif k in Crew.READ_ONLY:
@@ -360,12 +432,7 @@ func hint(player, g, mid):
 				"fire": "1–6   Зона   /   0   Вся топка   ·   F   Лопата 0,8 с   /   E   Ведро 2,5 с",
 				"ignite": "Огонь уже горит" if s.lit else "E или R    Розжиг    ·    Закройте дверцу, поддув от 25 %",
 				"ashpan": "Закройте дверцу и удерживайте E 3 с для очистки от золы",
-				"telegraph": "T   Выбрать приказ    /    E или Y   Передать кочегару",
-				"answer": "Приказ подтверждён" if s.ack else "E или Y   Подтвердить приказ машиниста",
 				"purge": "E или P   Закрыть продувку" if s.purge else "E или P   Открыть продувку перед стартом",
-				"lubricator": "Удерживайте E 3 с для подачи смазки",
-				"bypass": "E   Вернуть основной контур" if s.bypass else "E   Перейти на резервный контур",
-				"repair": "Паропровод исправен" if not s.leak else ("Удерживайте E 4,5 с для ремонта" if s.bypass else "Сначала откройте обходной клапан"),
 				"bearing": "Удерживайте E 4 с для охлаждения букс",
 				"bucket": "E    Взять ведро",
 				"hopper": "Удерживайте E    Наполнить ведро  ·  2 с",
@@ -384,7 +451,7 @@ func hint(player, g, mid):
 		sub = "Подойдите ближе"
 	if g.locks.has(k) and g.locks[k] != game.local_id:
 		sub = "Механизм занят другим игроком"
-	var rect := Rect2(mid.x - 303, size.y - 109, 606, 80)
+	var rect := Rect2(mid.x - 303, size.y - 172, 606, 80)
 	panel(rect)
 	text_at(Vector2(mid.x, rect.position.y + 30), title + "    " + value, 22, GOLD, true)
 	text_at(Vector2(mid.x, rect.position.y + 60), sub, 16, CREAM, true)
@@ -394,13 +461,13 @@ func hint(player, g, mid):
 
 func guide(mid: Vector2):
 	draw_rect(Rect2(Vector2.ZERO, size), Color("221e1aad"))
-	var p := mid - Vector2(570,359)
-	panel(Rect2(p, Vector2(1140,718)))
+	var p := mid - Vector2(570,404)
+	panel(Rect2(p, Vector2(1140,808)))
 	draw_rect(Rect2(p,Vector2(1140,4)),GOLD)
 	Folio.leaf(self,p+Vector2(493,61),.81,GOLD)
 	text_at(p+Vector2(36,58),"ПАМЯТКА БРИГАДЫ    /    04",26,GOLD)
 	text_at(p+Vector2(712,55),"F1    Закрыть    /    F2    Меню    /    F5    Сохранить",16,MUTE)
-	draw_line(p+Vector2(568,88),p+Vector2(568,676),Color("897868"),1)
+	draw_line(p+Vector2(568,88),p+Vector2(568,770),Color("897868"),1)
 	guide_column(p+Vector2(36,108),[
 		["","ХОЛОДНЫЙ ПУСК"],
 		["E или ЛКМ","Зажмите на рычаге и ведите мышь вверх или вниз."],
@@ -413,12 +480,17 @@ func guide(mid: Vector2):
 		["Старт","Реверс +70 %. Отпустите тормоз. Плавно дайте тягу."],
 		["","ТОПКА   /   ВОДА"],
 		["Ведро","У бункера зажмите E с ведром. G ставит ведро."],
-		["1–6   /   0","При открытой дверце выберите зону или всю топку."],
+		["1–6   /   0","С ведром выберите зону или всю топку."],
 		["F   /   E","Зажмите F на 0,8 с для лопаты, E на 2,5 с для ведра."],
 		["Зольник","Закройте дверцу и удерживайте E на зольнике 3 с."],
 		["Инжектор","Синим маховиком держите уровень воды 55–75 %."],
-		["T   /   Y","T листает приказы. Y передаёт приказ в котельную."],
-		["Ответ","Кочегар подтверждает приказ клавишей Y."],
+		["","МАШИННЫЙ ТЕЛЕГРАФ"],
+		["T  /  Shift+T","Капитан выбирает режим. Y отправляет приказ."],
+		["E","У телеграфа возьмите лист или напечатайте копию."],
+		["N   /   Esc","N достаёт копию из кармана. Esc убирает лист."],
+		["X","Закрепите приказ на своём посту или снимите его."],
+		["Y","Кочегар и механик подтверждают приём на посту."],
+		["1   /   2   /   3","С листом в руках выберите ответ на своём посту."],
 	])
 	guide_column(p+Vector2(598,108),[
 		["","УПРАВЛЕНИЕ ПОЕЗДОМ"],
@@ -430,9 +502,13 @@ func guide(mid: Vector2):
 		["1   /   2   /   3","У кольца свистка подайте выбранный сигнал."],
 		["B","Включите или погасите прожектор из рубки."],
 		["","ОБСЛУЖИВАНИЕ   /   ОБХОД"],
-		["Утечка","Включите обход. Удерживайте E у места утечки."],
+		["Q","Поднять ключ с пола или бросить из руки."],
+		["1–3","Назначить ключ в слот, убрать или достать."],
+		["Ключи","Котельная, вагон 01 у входа и вагон 03."],
+		["Утечка","Обход, до 1 бар. Ключ в руку, E у стыка на 3 с."],
 		["Смазка","Подайте масло, удерживая E у маслёнки."],
 		["Буксы","У правой лестницы снаружи удерживайте E."],
+		["","ПЕРЕМЕЩЕНИЕ   /   ОБЗОР"],
 		["WASD","Ходьба. Зажмите Shift для бега."],
 		["L","На верхней палубе у лестницы выйдите на крышу."],
 		["Shift","При захвате даёт точную регулировку рычага."],
@@ -443,7 +519,7 @@ func guide(mid: Vector2):
 
 func guide_column(origin:Vector2,rows:Array):
 	for i in rows.size():
-		var at:=origin+Vector2(0,i*35.)
+		var at:=origin+Vector2(0,i*31.5)
 		var key:String=rows[i][0]
 		var desc:String=rows[i][1]
 		if key=="" and desc==desc.to_upper():

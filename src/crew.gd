@@ -1,10 +1,16 @@
 extends RefCounted
 
 const EngineModel = preload("res://src/engine.gd")
-const ANALOG = ["regulator", "reverser", "brake", "independent", "damper", "injector", "generator", "compressor", "pump"]
-const ORDERS = ["Стоп", "Малый ход", "Полный ход", "Форсаж", "Подъём", "Авария"]
-const SERVICE = {"ashpan":3.0, "lubricator":3.0, "repair":4.5, "bearing":4.0}
-const INSTANT = ["telegraph","answer","purge","bypass","ignite","headlight","bucket","whistle","door"]
+const Kit=preload("res://src/kit.gd")
+const Joints=preload("res://src/joints.gd")
+const Pipes=preload("res://src/pipes.gd")
+const ANALOG = ["divider", "regulator", "reverser", "brake", "independent", "damper", "injector", "generator", "compressor", "pump"]
+const Orders = preload("res://src/orders.gd")
+const ORDERS = Orders.NAMES
+const PRINT_SEC = Orders.PRINT_SEC
+const PRINTERS = Orders.PRINTERS
+const SERVICE = {"joint":3.0, "ashpan":3.0, "lubricator":3.0, "repair":4.5, "bearing":4.0}
+const INSTANT = ["telegraph","answer","mechanic_note","purge","bypass","ignite","headlight","bucket","whistle","door"]
 const REACH = 1.65
 const CAR_START = 3.65
 const CAR_LEN = 8.0
@@ -13,8 +19,10 @@ const POINTS = {
 	"telegraph":Vector3(-1.85,4.69,-6.02),
 	"purge":Vector3(-1.68,4.34,-6.49),
 	"answer":Vector3(1.43,1.58,-.86),
+	"mechanic_note":Vector3(1.34,1.56,7.14),
 	"ashpan":Vector3(.88,.81,-.96),
 	"ignite":Vector3(1.43,.94,-.87),
+	"divider":Vector3(-1.22,1.32,7.15),
 	"generator":Vector3(-1.22,1.32,6.05),
 	"compressor":Vector3(-1.22,1.32,8.25),
 	"pump":Vector3(-1.22,1.32,10.45),
@@ -37,7 +45,7 @@ const POINTS = {
 	"fire": Vector3(0, 0.91, -1.28),
 	"hopper": Vector3(-0.74, 1.05, 2.59),
 	"emergency": Vector3(-1.91, 1.35, 0.22),
-	"pressure": Vector3(1.25,4.73,-7.12),
+	"pressure": Vector3(.58,2.035,-1.157),
 	"temperature": Vector3(0,2.035,-1.23),
 	"pipe": Vector3(1.735,4.61,-7.12),
 	"water": Vector3(-0.56, 1.48, -1.19),
@@ -49,10 +57,12 @@ const POINTS = {
 	"valve": Vector3(1.12,7.44,.1)
 }
 const LABELS = {
-	"telegraph":"Машинный телеграф", "answer":"Ответный телеграф",
+	"telegraph":"Телеграф капитана", "answer":"Телеграф кочегара",
+	"mechanic_note":"Телеграф механика",
 	"purge":"Продувка цилиндров", "ashpan":"Зольник", "ignite":"Запальник",
+	"divider":"Распределитель пара",
 	"generator":"Турбогенератор", "compressor":"Компрессор", "pump":"Питательный насос",
-	"lubricator":"Маслёнка", "bypass":"Обходной клапан", "repair":"Ремонт паропровода",
+	"lubricator":"Маслёнка", "bypass":"Обходной клапан", "joint":"Утечка на стыке", "repair":"Ремонт агрегатов",
 	"bearing":"Обслуживание букс",
 	"regulator": "Регулятор тяги",
 	"reverser": "Реверс",
@@ -99,9 +109,13 @@ var route_enabled := true
 var input_time := {}
 var last_command := {}
 var time := 0.0
+var frame_fields:Array
+var fittings:Array[Vector3]
 
 
 func _init():
+	frame_fields=loco.s.keys()
+	frame_fields.sort()
 	rebuild()
 	loco.consist_changed.connect(rebuild)
 
@@ -111,7 +125,18 @@ func rebuild():
 	for i in loco.s.cars.size():
 		points["emergency" + str(i)] = Vector3(1.57 if i < 2 else 1.38, 1.35, CAR_START + (0.66 if i < 2 else 1.3) + i * CAR_LEN)
 	points.bucket = bucket.pos
+	fittings=Joints.points(loco.s.cars.size())
+	locate_leak()
+	Kit.sync(self)
 
+func locate_leak():
+	var s=loco.s
+	if not s.leak:
+		points.erase("joint")
+		return
+	if s.joint<0 or s.joint>=fittings.size():
+		s.joint=posmod(hash([world_seed,int(time*60.)]),fittings.size())
+	points.joint=fittings[s.joint]
 
 func environment():
 	var s = loco.s
@@ -135,6 +160,7 @@ func join(id: int):
 	while players.values().any(func(player): return player.slot == index):
 		index += 1
 	players[id] = {
+		"note":[], "reading":false, "equipped":-1, "loose":-1, "slots":[-1,-1,-1],
 		"stamina":100.0, "scoop":false, "zone":-1,
 		"pos": DRIVER if index==0 else Vector3(.79 if index%2==0 else -.74,0,.29+.46*(index/2%4)),
 		"yaw": 0.0,
@@ -161,6 +187,9 @@ func leave(id: int):
 		return
 	release(id)
 	drop(id)
+	for tool in loco.s.wrenches:
+		if tool.owner==id: Kit.release_tool(players[id],tool,false)
+	Kit.sync(self)
 	players.erase(id)
 	input_time.erase(id)
 	last_command.erase(id)
@@ -184,6 +213,12 @@ func reachable(id: int, key: String) -> bool:
 	var b: Vector3 = points[key]
 	if POINTS.has(key) and b.y>=Ark.U and (absf(players[id].pos.y-Ark.U)>.02 or absf(players[id].pos.x)>1.75):
 		return false
+	if key in PRINTERS:
+		return post(id)==PRINTERS.find(key) and a.distance_to(b)<=2.15
+	if key=="joint":
+		return players[id].pos.y==0 and a.distance_to(b)<=1.85
+	if key.begins_with("wrench"):
+		return Kit.can_reach(players[id],loco.s.wrenches[int(key.trim_prefix("wrench"))])
 	if key=="bearing":
 		return players[id].pos.x>=2.1 and players[id].pos.y<.3 and a.distance_to(b)<=REACH
 	if key=="door": b=door_handle()
@@ -221,18 +256,100 @@ func fail(id: int, msg: String):
 
 func cold_start():
 	loco.cold_start()
+	rebuild()
 	if players.has(1):
 		players[1].pos=Vector3(-.88,0.,.26)
 		players[1].pitch=-.39
 
-func at_post(id:int,key:String)->bool:
-	if not players.has(id): return false
+func post(id:int)->int:
+	if not players.has(id): return -1
 	var pos:Vector3=players[id].pos
-	if key in ["purge","telegraph"]:
-		return absf(pos.y-Ark.U)<.02 and absf(pos.x)<1.76 and pos.z< -3.4
-	if key in ["ignite","answer"]:
-		return pos.y==0 and absf(pos.x)<1.76 and pos.z<2.66
-	return false
+	if absf(pos.x)>=1.76: return -1
+	if absf(pos.y-Ark.U)<.02 and pos.z< -3.4: return 0
+	if pos.y==0 and pos.z<2.66: return 1
+	if pos.y==0 and pos.z>=CAR_START and pos.z<CAR_START+CAR_LEN and not loco.s.cars.is_empty(): return 2
+	return -1
+
+func at_post(id:int,key:String)->bool:
+	if key in ["purge","telegraph"]: return post(id)==0
+	if key in ["ignite","answer"]: return post(id)==1
+	return key=="mechanic_note" and post(id)==2
+
+func dispatch(mode:int)->bool:
+	var s=loco.s
+	if mode<0 or mode>=ORDERS.size(): return false
+	s.ticket+=1
+	s.order=mode
+	s.issued=time
+	for i in 3:
+		s.trays[i]=s.ticket
+		s.printed_at[i]=time
+		s.responses[i]=0
+		loco.sound.emit("print",PRINTERS[i])
+	loco.sound.emit("dispatch","telegraph")
+	return true
+
+# Only the server can take a sheet from a tray, pin it or change a reply.
+# The packet carries the serial seen by the reader, even for repeated modes.
+func paper(id:int,op:String,serial:int,station:int,choice:int=0)->bool:
+	if not players.has(id): return false
+	var p=players[id]
+	var s=loco.s
+	if p.has("climb") or p.use!="": return false
+	if op=="fold":
+		if not p.reading: return false
+		p.reading=false
+		return true
+	if bucket.owner==id: return fail(id,"Сначала поставьте ведро клавишей G")
+	if op=="pocket":
+		if p.note.is_empty(): return fail(id,"Возьмите листок из телеграфа")
+		p.reading=true
+		p.move=Vector2.ZERO
+		return true
+	if station<0 or station>2 or post(id)!=station:
+		return fail(id,"Вернитесь на свой пост")
+	var key:String=PRINTERS[station]
+	if op=="pin" and p.reading and not p.note.is_empty() and p.note[2]==station and p.note==s.pins[station]:
+		s.pins[station]=[]
+		p.reading=false
+		return true
+	if s.ticket==0: return fail(id,"Капитан ещё не передал приказ")
+	if s.ticket!=serial: return fail(id,"Пришёл новый приказ. Возьмите свежий листок")
+	if op=="take" or op=="reprint":
+		if p.reading: return false
+		if not reachable(id,key): return fail(id,"Подойдите к телеграфу")
+		if op=="reprint":
+			if s.trays[station]!=0: return false
+			s.trays[station]=serial
+			s.printed_at[station]=time
+			loco.sound.emit("print",key)
+			return true
+		if s.trays[station]==0: return fail(id,"Листок уже взяли. Нажмите E для копии")
+		if time-s.printed_at[station]<PRINT_SEC: return fail(id,"Дождитесь конца печати")
+		s.trays[station]=0
+		p.note=[serial,s.order,station,s.issued]
+		p.reading=true
+		p.move=Vector2.ZERO
+		loco.sound.emit("paper",key)
+		return true
+	if op=="quick":
+		if s.responses[station]!=0 or p.reading: return false
+		choice=1
+	else:
+		if not p.reading or p.note.is_empty() or p.note[0]!=serial or p.note[2]!=station:
+			return fail(id,"Ответьте с того поста, которому адресован листок")
+		if op=="pin":
+			s.pins[station]=p.note.duplicate()
+			p.reading=false
+			loco.sound.emit("click",key)
+			return true
+		if op!="reply": return false
+	if station==0 or choice<1 or choice>3: return false
+	if time-s.issued<PRINT_SEC: return fail(id,"Дождитесь конца печати")
+	if choice!=s.responses[station]:
+		s.responses[station]=choice
+		loco.sound.emit("confirm","telegraph")
+	return true
 
 func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 	if not players.has(id) or seq <= last_command[id]:
@@ -240,7 +357,7 @@ func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 	last_command[id] = seq
 	var p = players[id]
 	var s = loco.s
-	if p.has("climb"): return false
+	if p.has("climb") or p.reading: return false
 	if key in ["purge","telegraph","ignite","answer"] and not at_post(id,key):
 		return fail(id,"Подойдите к прибору на своём посту")
 	if not (reachable(id, key) or at_post(id,key)) or key in READ_ONLY:
@@ -256,18 +373,7 @@ func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 		return fail(id, "Рычаг уже перемещают")
 	match key:
 		"telegraph":
-			if mode<0 or mode>=ORDERS.size(): return false
-			s.order=mode
-			s.reply=-1
-			s.ack=false
-			loco.sound.emit("dispatch","answer")
-			return true
-		"answer":
-			if s.ack: return fail(id,"Нет нового приказа")
-			s.reply=s.order
-			s.ack=true
-			loco.sound.emit("confirm","telegraph")
-			return true
+			return dispatch(mode)
 		"ignite":
 			if s.lit: return fail(id,"Огонь уже горит")
 			if s.opening or s.door>.01: return fail(id,"Закройте дверцу топки")
@@ -277,7 +383,7 @@ func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 			loco.sound.emit("coal",key)
 			return true
 		"bypass":
-			if locks.has("repair"): return fail(id,"Дождитесь окончания ремонта")
+			if locks.has("repair") or locks.has("joint"): return fail(id,"Дождитесь окончания ремонта")
 			s.bypass=not s.bypass
 			loco.sound.emit("hinge",key)
 			return true
@@ -297,6 +403,7 @@ func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 		s.opening = not s.opening
 		loco.sound.emit("hinge", "door")
 	elif key == "bucket":
+		if Kit.held(p)>=0: return fail(id,"Сначала уберите ключ в слот")
 		if bucket.owner != 0:
 			return false
 		bucket.owner = id
@@ -328,9 +435,14 @@ func start(id: int, key: String, mode := 0, seq := 0) -> bool:
 	elif key in SERVICE:
 		if key=="ashpan" and (s.opening or s.door>.01):
 			return fail(id,"Закройте топку перед очисткой")
-		if key=="repair":
-			if not s.leak: return fail(id,"Паропровод исправен")
-			if not s.bypass: return fail(id,"Сначала откройте обходной клапан")
+		if key in ["repair","joint"]:
+			var job:=Pipes.repair_target(s)
+			if key=="repair" and s.leak: return fail(id,"Найдите шипящий стык на трубе")
+			if key=="joint" and not s.leak: return false
+			if job>=0 and Kit.held(p)<0: return fail(id,"Возьмите разводной ключ в руку")
+			var reason:=Pipes.blocked(s,job)
+			if not reason.is_empty(): return fail(id,reason)
+			p.repair_job=job
 	elif key == "sander":
 		s.sander = true
 	elif emergency:
@@ -375,6 +487,7 @@ func release(id: int, seq: int = -1):
 		loco.s.emergency_handle = float(loco.s.emergency)
 	locks.erase(p.use)
 	p.use = ""
+	p.erase("repair_job")
 	p.progress = 0.0
 
 
@@ -418,6 +531,9 @@ func constrain(old: Vector3, pos: Vector3) -> Vector3:
 
 func tick_player(id: int, dt: float):
 	var p = players[id]
+	if p.reading:
+		p.move=Vector2.ZERO
+		return
 	if p.has("climb"):
 		Ark.climb_step(p,time)
 		return
@@ -460,6 +576,12 @@ func tick_player(id: int, dt: float):
 		return
 	if k == "sander":
 		return
+	if k in ["repair","joint"]:
+		var reason:=Pipes.blocked(s,p.repair_job)
+		if not reason.is_empty() or p.repair_job!=Pipes.repair_target(s):
+			release(id)
+			fail(id,"Проверьте магистраль" if reason.is_empty() else reason)
+			return
 	var duration: float = {"hopper": c.fillSec, "fire": .8 if p.scoop else c.pourSec, "door": c.doorSec, "whistle": 0.27}.get(
 		k, SERVICE.get(k,c.emergencySec)
 	)
@@ -484,9 +606,13 @@ func tick_player(id: int, dt: float):
 			"bearing":
 				s.bearing_temp=32.
 				s.oil=maxf(s.oil,35.)
-			"repair":
-				s.leak=false
-				s.pipe_stress=0.
+			"joint","repair":
+				if p.repair_job==Pipes.PIPE:
+					s.leak=false
+					s.pipe_stress=0.
+					s.joint=-1
+				else:
+					s.tripped[p.repair_job]=false
 		loco.sound.emit("bell",k)
 	elif k.begins_with("emergency"):
 		var msg: String = loco.emergency()
@@ -503,12 +629,32 @@ func step(dt: float):
 		tick_player(id, dt)
 	var previous=loco.s.position
 	loco.step(dt)
+	locate_leak()
+	Kit.step(self,dt)
 	if route_enabled: Rail.travel(self,previous)
 
 
 func snapshot() -> Array:
 	return [loco.s, players, bucket, locks, turns, time, world_seed]
 
+
+# ENet's unreliable frames must stay small even with three players and
+# several slips in circulation. The initial reliable snapshot remains named.
+func encode_frame()->PackedByteArray:
+	var data=snapshot()
+	var values:=[]
+	for k in frame_fields: values.append(loco.s[k])
+	data[0]=values
+	return var_to_bytes(data).compress(FileAccess.COMPRESSION_DEFLATE)
+
+func decode_frame(packet:PackedByteArray)->Array:
+	var data=bytes_to_var(packet.decompress_dynamic(1048576,FileAccess.COMPRESSION_DEFLATE))
+	if not data is Array or data.size()!=7 or not data[0] is Array or data[0].size()!=frame_fields.size():
+		return []
+	var state:={}
+	for i in frame_fields.size(): state[frame_fields[i]]=data[0][i]
+	data[0]=state
+	return data
 
 func apply(data: Array):
 	loco.s = data[0]

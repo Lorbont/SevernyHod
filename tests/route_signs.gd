@@ -68,6 +68,24 @@ func _initialize():
 	s.speed=-5.
 	world.update_boards(g)
 	expect(world.boards.has(Vector3i(1500,0,-1)) and not world.boards.has(Vector3i(1200,1,1)),"reversed boards")
+	world.eco=true
+	s.position=890.
+	s.speed=14.
+	world.refresh(g)
+	var nearby=world.wanted.duplicate()
+	expect(nearby.size()<81 and nearby.has(Vector2i(-1,7)) and nearby.has(Vector2i(0,7)),"both paths loaded")
+	g.turns[900]=true
+	world.refresh(g)
+	expect(world.wanted==nearby,"no terrain churn on switch")
+	expect(nearby.has(Vector2i(0,10)) and not nearby.has(Vector2i(0,4)),"forward priority")
+	s.speed=-14.
+	world.refresh(g)
+	expect(world.wanted.has(Vector2i(0,4)) and not world.wanted.has(Vector2i(0,10)),"reverse priority")
+	var edges={}
+	var tri=preload("res://src/terrain.gd").coarse_indices()
+	for idx in tri:
+		if idx%33 in [0,32] or idx/33 in [0,32]: edges[idx]=true
+	expect(edges.size()==128 and tri.size()<1536,"low terrain, complete borders")
 	world.free()
 	print("ROUTE ",checks," checks, ",failures," failures")
 	quit(int(failures>0))

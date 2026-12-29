@@ -5,6 +5,7 @@ var pivots := {}
 var handles := {}
 var needles := {}
 var instruments
+var pipe_view
 var fire_light
 var water
 var door
@@ -17,6 +18,11 @@ var bucket
 var contents
 var coals
 var count := 0
+var observer_pos:=Vector3.ZERO
+var eco:=false
+var detail_ranges:=[]
+var light_ranges:=[]
+
 var car_nodes := []
 var deck
 var glass
@@ -147,6 +153,9 @@ func dial(key, title, limit, r, step, warn = -1, good = -1):
 				r * (0.165 if limit < 1000 else 0.13),
 				BLACK
 			)
+	if key == "pressure":
+		cyl(d, Vector3(0, 0, -.155), .081, .085, BRASS, ZAX, 8)
+		lettering(d, Vector3(0, r * .27, .04), "КОТЁЛ", r * .135, TEAL)
 	lettering(d, Vector3(0, -r * 0.325, 0.04), title, r * 0.16, BLACK)
 	var pivot = group(self, p + Vector3.BACK * 0.046, key + " needle")
 	box(pivot, Vector3(0, 0.313 * r, 0), Vector3(0.036 * r, r * 1.09, 0.007), "9c261d")
@@ -364,6 +373,13 @@ func driver_panel():
 		cyl(frame,at,.072,.052,BRASS,ZAX)
 		signals[i]=ball(self,at+Vector3.BACK*.031,Vector3(.096,.096,.052),BLACK)
 		lettering(frame,Vector3(x,4.262,-7.10),["ВОДА","ТОПКА","БУКС","ТОРМОЗ"][i],.047,IVORY)
+	# Only a warning repeater in the wheelhouse. The live steam gauge is on the boiler.
+	var steam_at := Vector3(1.25, 4.68, -7.125)
+	cyl(frame, steam_at, .138, .081, BLACK, ZAX, 32)
+	cyl(frame, steam_at + Vector3.BACK * .042, .121, .022, BRASS, ZAX, 32)
+	ring(frame, steam_at + Vector3.BACK * .058, .093, .012, IRON)
+	signals[4] = ball(self, steam_at + Vector3.BACK * .055, Vector3(.173, .173, .091), BLACK)
+	plaque(frame, steam_at + Vector3(0, -.211, -.028), "ПАР < 8 БАР", .438)
 	var v=points.headlight
 	rod(frame,v,Vector3(v.x,5.83,v.z),.036,RIM)
 	box(frame,v,Vector3(.315,.245,.09),IRON)
@@ -375,9 +391,18 @@ func driver_panel():
 
 func update_panel(s,c):
 	headlight_knob.rotation.z=-.66 if s.get("headlight",true) else .66
-	var states=[s.water<55 or s.water>=85,s.fire<c.lowCoalKg or s.draft_loss,s.slip,s.emergency or s.recharging or s.brake>1 or s.independent>1]
-	for i in 4:
-		var hot=(i==0 and s.water<25) or (i==1 and s.fire<=0) or (i==3 and s.emergency)
+	var states = [
+		s.water < 55 or s.water >= 85,
+		s.fire < c.lowCoalKg or s.draft_loss,
+		s.slip,
+		s.emergency or s.recharging or s.brake > 1 or s.independent > 1,
+		s.pressure < 8,
+	]
+	for i in states.size():
+		var hot = (
+			(i == 0 and s.water < 25) or (i == 1 and s.fire <= 0)
+			or (i == 3 and s.emergency) or (i == 4 and s.pressure < c.minBar)
+		)
 		signals[i].material_override=mat("ff4731" if hot else "ffb642",0.,2.1) if states[i] and s.voltage>5. else mat("2d2926")
 
 func make_wheel(p: Vector3):
@@ -464,6 +489,7 @@ func exterior():
 		box(linkage, Vector3.ZERO, Vector3(0.13, 0.122, 7.44), RIM)
 		for i in 5:
 			cyl(linkage, Vector3(0, 0, -3.72 + i * 1.86), 0.122, 0.187, BRASS, XAX, 12)
+		batch(linkage)
 		rod(frame, Vector3(side * 1.51, 1.185, -9.4), Vector3(side * 1.51, 1.185, -2.012), 0.048, BRASS)
 		for j in 5:
 			var z := -7.89 + j * 1.86
@@ -473,6 +499,7 @@ func exterior():
 			cyl(w, Vector3.ZERO, 0.16, 0.255, RED, XAX)
 			for i in 6:
 				box(w, Vector3.ZERO, Vector3(0.124, 0.081, 1.416), RED, Vector3(i * PI / 6, 0, 0))
+			batch(w)
 	for i in 48:
 		var tint = mat("dee4e2" if i < 32 else "635f56", 0)
 		tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -480,7 +507,54 @@ func exterior():
 		steam.append(ball(self, Vector3.ZERO, Vector3.ONE, tint))
 
 
+# Only the presentation changes. The renderer evaluates each range against
+# the actual camera, including free views and the articulated coach transforms.
+func set_eco(enabled:bool):
+	if enabled==eco: return
+	eco=enabled
+	if eco: limit_detail()
+	else: restore_detail()
+
+func restore_detail():
+	for item in detail_ranges:
+		var obj=item[0]
+		if not is_instance_valid(obj): continue
+		obj.visibility_range_end=item[1]
+		obj.visibility_range_end_margin=item[2]
+		obj.cast_shadow=item[3]
+	detail_ranges.clear()
+	for item in light_ranges:
+		var light=item[0]
+		if not is_instance_valid(light): continue
+		light.distance_fade_enabled=item[1]
+		light.distance_fade_begin=item[2]
+		light.distance_fade_length=item[3]
+	light_ranges.clear()
+
+func limit_detail():
+	for obj in find_children("*","GeometryInstance3D",true,false):
+		var cutoff:=0.
+		if obj is Label3D:
+			# Preserve large signs down the aisle. Dial numerals are tiny.
+			cutoff=clampf(obj.pixel_size*obj.font_size*180.,6.,22.)
+		elif obj is MeshInstance3D or obj is MultiMeshInstance3D:
+			if obj in steam or obj in pipe_view.spray: continue
+			var extent:Vector3=obj.get_aabb().size*obj.global_basis.get_scale().abs()
+			var longest:=extent[extent.max_axis_index()]
+			if longest<=.32: cutoff=8. if longest<=.12 else 15.
+		if cutoff==0.: continue
+		detail_ranges.append([obj,obj.visibility_range_end,obj.visibility_range_end_margin,obj.cast_shadow])
+		obj.visibility_range_end=cutoff
+		obj.visibility_range_end_margin=.8
+		obj.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for light in find_children("*","OmniLight3D",true,false):
+		light_ranges.append([light,light.distance_fade_enabled,light.distance_fade_begin,light.distance_fade_length])
+		light.distance_fade_begin=7.5
+		light.distance_fade_length=3.
+		light.distance_fade_enabled=true
+
 func make_cars(g):
+	if eco: restore_detail()
 	if deck:
 		deck.free()
 	deck = group(self, Vector3.ZERO, "Wagons")
@@ -489,6 +563,9 @@ func make_cars(g):
 	factory = preload("res://src/factory.gd").new()
 	deck.add_child(factory)
 	factory.build(count)
+	pipe_view=preload("res://src/pipe_view.gd").new()
+	factory.add_child(pipe_view)
+	pipe_view.build(factory.sections)
 	instruments.engine_room(factory.sections[1] if count else null)
 	instruments.collect_lights(self)
 	for i in count:
@@ -510,7 +587,9 @@ func make_cars(g):
 			box(cargo, Vector3(0, 0.742, j), Vector3(1.76, 1.484, 1.76), "996441")
 			for x in [-0.73, 0.73]:
 				box(cargo, Vector3(x, 0.756, j), Vector3(0.11, 1.55, 1.798), IRON)
+		batch(cargo)
 		panic("emergency" + str(i), deck, -1)
+	if eco: limit_detail()
 
 
 func aim(k):
@@ -529,6 +608,7 @@ func update(g, dt):
 	var s = g.loco.s
 	if count != s.cars.size():
 		make_cars(g)
+	pipe_view.update(s,clock)
 	ark.update(s)
 	update_panel(s,g.loco.c)
 	for i in count:
@@ -601,7 +681,8 @@ func update(g, dt):
 	contents.scale.y = maxf(0.01, g.bucket.kg / g.loco.c.bucketKg)
 	for i in grains.size():
 		var f = grains[i]
-		f.visible = pouring > 0.91 or s.sanding
+		f.visible = (pouring > 0.91 or s.sanding) and (not eco or observer_pos.z<9.)
+		if not f.visible: continue
 		var t := fposmod(clock * 2.6 + i * 0.073, 1)
 		if pouring > 0.91:
 			f.position = Vector3(sin(53 * i) * 0.11, 1.04 - 0.317 * t * t, -0.79 - 0.34 * t)

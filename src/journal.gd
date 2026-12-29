@@ -134,12 +134,15 @@ func restore(g) -> bool:
 			g.loco.set(k,record.loco[k])
 		if not g.loco.s.has("bed"):
 			g.loco.Steam.prepare(g.loco.s,g.loco.c,false)
+		Crew.Orders.restore(g.loco.s,record.time)
+		Crew.Pipes.prepare(g.loco.s)
 		g.world_seed=record.world_seed
 		g.turns=record.turns
 		g.time=record.time
 		g.bucket=record.bucket
 		if not record.host.is_empty():
 			g.players[1].merge(record.host,true)
+			g.players[1].reading=false
 			g.input_time[1]=g.time
 		g.rebuild()
 		status="Поездка продолжена" if name==path else "Мир восстановлен из резервной копии"

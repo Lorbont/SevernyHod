@@ -46,6 +46,7 @@ func _initialize():
 	m.last_reg = 100
 	for p in [6, 9, 12]:
 		s.pressure = p
+		s.main_bar = p # Isolated traction test at a known cylinder inlet pressure.
 		s.sander = true
 		m.motion(0.01)
 		close(s.traction, 30000 * (p - 6), "тяга при " + str(p))

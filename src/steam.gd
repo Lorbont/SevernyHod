@@ -2,11 +2,12 @@ extends RefCounted
 
 # State lives entirely in the engine snapshot (kg, minutes, litres, bar and °C).
 # The six firebed cells are ordered far-to-near, left-to-right.
+const Pipes=preload("res://src/pipes.gd")
+
 static func prepare(s:Dictionary,c:Dictionary,cold:bool):
 	s.merge({
 		"cold":cold, "lit":not cold, "ash":0., "heat":[], "bed":[],
 		"purge":false, "condensate":100. if cold else 0.,
-		"order":0, "reply":0, "ack":true,
 		"generator":0. if cold else 65., "compressor":0. if cold else 70.,
 		"pump":0. if cold else 70., "oil":100., "bearing_temp":22.,
 		"brake_temp":22., "air":0. if cold else 100., "voltage":0. if cold else 100.,
@@ -14,12 +15,14 @@ static func prepare(s:Dictionary,c:Dictionary,cold:bool):
 		"speed_limit":80, "next_limit":80, "limit_distance":0., "next_grade":0.,
 		"overrun":0., "feed_loss":0., "steam_balance":0.
 	}, true)
+	preload("res://src/orders.gd").setup(s)
 	if cold:
 		s.pressure=0.
 		s.temperature=22.
 		s.brake=100.
 		s.pipe=c.pipeBar-c.serviceDropBar
 		for car in s.cars: car.pipe=s.pipe
+	Pipes.prepare(s,true)
 	rebed(s)
 	for i in 6: s.heat.append(22. if cold else 730.)
 
@@ -93,23 +96,24 @@ static func compressor_rate(s)->float:
 
 static func machinery(s,c,dt:float):
 	var speed:=absf(s.speed)
-	var supply:=clampf(s.pressure/8.,0.,1.)*(.74 if s.bypass else 1.)
-	var electric:=minf(1.,s.generator/60.)*supply
+	# A charged reservoir closes its governor even when the valve is open.
+	var intake:=Pipes.opening(s,1)*clampf((100.-s.air)/6.,0.,1.)
+	var purge_cost:=32. if s.purge and s.pressure>1. else 0.
+	var aux:=Pipes.opening(s,0)*13.+Pipes.opening(s,2)*8.5+intake*30.
+	Pipes.distribute(s,c,dt,cylinder_demand(s,c)+purge_cost,aux+c.injectorSteamMin*s.flow/c.injectorLMin)
+	var supply:=clampf(s.aux_bar/8.,0.,1.)
+	var drive:=clampf(s.main_bar/8.,0.,1.)
+	var electric:=minf(1.,Pipes.opening(s,0)/.60)*supply
 	s.voltage=move_toward(s.voltage,electric*100.,dt*35.)
-	# A compressor governor cuts the inlet once the air reservoir fills.
-	var intake:float=s.compressor*.01*clampf((100.-s.air)/6.,0.,1.)
 	s.air=minf(100.,s.air+intake*supply*dt*4.)
-	var purge_cost:=0.
-	if s.purge and s.pressure>1.:
-		s.condensate=maxf(0.,s.condensate-18.*dt*supply)
-		purge_cost=32.
+	if purge_cost>0.:
+		s.condensate=maxf(0.,s.condensate-18.*dt*drive)
 	elif speed<.35 and s.regulator<.1:
 		s.condensate=minf(100.,s.condensate+dt*.46)
 	elif speed>1.:
 		s.condensate=maxf(0.,s.condensate-dt*1.1)
-	# Flow through throttled auxiliaries always costs some boiler capacity.
-	s.aux_demand=supply*(s.generator*.13+s.pump*.085+intake*30.+purge_cost)
-	if s.leak and not s.bypass: s.aux_demand+=supply*c.leakKgMin
+	s.aux_demand=supply*aux+drive*purge_cost+s.leak_flow
+	Pipes.heat(s,dt,intake)
 	var kmh:=speed*3.6
 	var excess:=maxf(0.,kmh-s.speed_limit-1.)
 	s.overrun=move_toward(s.overrun,1. if excess>0. else 0.,dt*(.08 if excess>0. else .22))
@@ -124,12 +128,15 @@ static func machinery(s,c,dt:float):
 		s.pipe_stress=clampf(s.pipe_stress+dt*(5. if overload else -.65),0.,100.)
 		if s.pipe_stress>=100.: s.leak=true
 
-static func steam_cost(s,c)->float:
+static func cylinder_demand(s,c)->float:
 	var valve:float=0. if s.emergency or s.recharging or s.water_lock else s.regulator*.01
 	var speed:=clampf(absf(s.wheel_speed)*3.6/c.maxKmh,0.,1.)
 	var rpm:=lerpf(c.minSpeedFactor,1.,speed)
 	var expansion:=pow(s.cutoff/75.,1.48)
-	var pull:float=c.cylindersSteamMin*valve*expansion*rpm*clampf((s.pressure-4.)/4.,0.,1.)
+	return c.cylindersSteamMin*valve*expansion*rpm
+
+static func steam_cost(s,c)->float:
+	var pull:=cylinder_demand(s,c)*clampf((s.main_bar-4.)/4.,0.,1.)
 	return c.idleSteamMin+s.aux_demand+pull+c.injectorSteamMin*s.flow/c.injectorLMin
 
 static func report(s,alerts):
@@ -140,8 +147,7 @@ static func report(s,alerts):
 	if s.oil<24.: alerts["МАСЛО  ·  ВАГОН 01"] = false
 	if s.bearing_temp>=85.: alerts["ГРЕЮТСЯ БУКСЫ"] = true
 	if s.brake_temp>185.: alerts["ПЕРЕГРЕВ ТОРМОЗОВ"] = true
-	if s.leak: alerts["УТЕЧКА  ·  "+("РЕМОНТ" if s.bypass else "ВКЛЮЧИТЕ ОБХОД")] = true
-	elif s.pipe_stress>55.: alerts["ПЕРЕГРУЗКА МАГИСТРАЛИ"] = false
+	Pipes.report(s,alerts)
 	if s.air<30. and s.pressure>=6.: alerts["МАЛО ВОЗДУХА  ·  КОМПРЕССОР"] = true
 	if s.overrun>.12: alerts["СНИЗЬТЕ СКОРОСТЬ  ·  %d КМ/Ч"%s.speed_limit] = true
 

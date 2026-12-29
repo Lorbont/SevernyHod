@@ -16,9 +16,8 @@ var shovel
 var load_coal
 var coal_cells=[]
 var coal_glow=[]
-var pointer_pairs=[]
+var printers={}
 var burns=[]
-var sprays=[]
 
 func panel(root,key,angle):
 	var node=group(root,Crew.POINTS[key],key)
@@ -39,7 +38,7 @@ func dial(root,at,key,title,full,warning,high=true):
 		box(fixed,d*.121+Vector3.BACK*.069,Vector3(.006,.026 if i%5==0 else .014,.005),RED if alarm else BLACK,Vector3(0,0,a))
 		if i%5==0: lettering(fixed,d*.087+Vector3.BACK*.071,str(roundi(ratio*full)),.024,BLACK)
 	batch(fixed)
-	lettering(housing,Vector3(0,-.055,.071),title,.021,BLACK)
+	lettering(housing,Vector3(0,-.095,.071),title,.021,BLACK)
 	var needle=group(housing,Vector3.BACK*.077)
 	box(needle,Vector3.UP*.04,Vector3(.009,.141,.008),RED)
 	cyl(needle,Vector3.BACK*.005,.016,.014,BLACK,ZAX)
@@ -49,31 +48,28 @@ func status_lamp(root,at,key):
 	cyl(root,at,.057,.032,BRASS,ZAX)
 	telltales[key]=ball(root,at+Vector3.BACK*.02,Vector3(.086,.086,.041),BLACK)
 
-func telegraph(key,angle):
-	var n=panel(self,key,angle)
-	var fixed=group(n)
-	cyl(fixed,Vector3(0,0,-.125),.321,.174,ENAMEL,ZAX,40)
-	cyl(fixed,Vector3.FORWARD*.042,.311,.035,BRASS,ZAX,40)
-	cyl(fixed,Vector3.FORWARD*.021,.293,.018,mat(DIAL,0.,.11),ZAX,40)
-	ring(fixed,Vector3.FORWARD*.014,.272,.006,BLACK)
-	for i in 6:
-		var a=deg_to_rad(125.-50.*i)
-		var d=Vector3(-sin(a),cos(a),0)
-		box(fixed,d*.253+Vector3.FORWARD*.009,Vector3(.02,.031,.007),RED if i==5 else BLACK,Vector3(0,0,a))
-		lettering(fixed,d*.19+Vector3.FORWARD*.004,Crew.ORDERS[i].to_upper(),.023,RED if i==5 else BLACK)
-	var sender=group(n,Vector3.BACK*.008)
-	var receiver=group(n,Vector3.BACK*.022)
-	box(sender,Vector3.UP*.099,Vector3(.013,.283,.01),RED)
-	box(receiver,Vector3.UP*.066,Vector3(.018,.144,.01),BLACK)
-	ball(receiver,Vector3.UP*.144,Vector3.ONE*.029,TEAL)
-	cyl(n,Vector3.BACK*.035,.042,.093,BRASS,ZAX)
-	handles[key]=group(n,Vector3.BACK*.093)
-	cyl(n,Vector3.BACK*.093,.034,.045,WOOD,ZAX)
-	pointer_pairs.append([sender,receiver])
-	box(fixed,Vector3(0,-.349,-.097),Vector3(.583,.129,.143),ENAMEL)
-	plaque(fixed,Vector3(-.059,-.352,-.016),"ТЕЛЕГРАФ" if key=="telegraph" else "ПОДТВЕРДИТЬ",.402)
-	status_lamp(n,Vector3(.201,-.354,-.013),key)
-	batch(fixed)
+func printer(root,key,index,angle):
+	var device=preload("res://src/teleprinter.gd").new()
+	root.add_child(device)
+	device.build(index,Crew.POINTS[key],angle)
+	printers[key]=device
+	handles[key]=device.marker
+
+func station_sign(root,title,role,color):
+	var sign=group(root,Vector3(0,.82,-.114))
+	box(sign,Vector3.ZERO,Vector3(.986,.256,.052),BRASS)
+	box(sign,Vector3.BACK*.029,Vector3(.967,.237,.019),BLACK)
+	box(sign,Vector3(0,-.041,.041),Vector3(.799,.006,.003),color)
+	lettering(sign,Vector3(0,.039,.043),title,.066 if title.length()>11 else .083,IVORY)
+	lettering(sign,Vector3(0,-.079,.043),role,.047,GOLD)
+	for side in [-1,1]:
+		box(sign,Vector3(side*.45,0,.039),Vector3(.065,.236,.009),color)
+		cyl(sign,Vector3(side*.45,.09,.047),.011,.011,BRASS,ZAX,6)
+		box(sign,Vector3(side*.45,-.565,-.014),Vector3(.054,.9,.095),color)
+		for j in 3:
+			for d in [-1,1]:
+				box(sign,Vector3(side*.45+d*.026,-.668+j*.12,.047),Vector3(.08,.026,.016),IVORY,Vector3(0,0,d*.72))
+	batch(sign)
 
 func lever(root,key,title,angle,color):
 	var n=panel(root,key,angle)
@@ -83,6 +79,7 @@ func lever(root,key,title,angle,color):
 	for i in [-1,1]:
 		for j in [-1,1]:
 			cyl(n,Vector3(.11*i,-.126+j*.18,-.045),.014,.028,BRASS,ZAX,8)
+	batch(n)
 	var grip=group(n,Vector3(0,-.15,-.015))
 	cyl(grip,Vector3.UP*.077,.021,.167,BRASS)
 	cyl(grip,Vector3.UP*.15,.041,.203,color,XAX)
@@ -91,9 +88,9 @@ func lever(root,key,title,angle,color):
 	pivot_handles[key]=grip
 	handles[key]=group(grip,Vector3.UP*.15)
 
-func handwheel(root,key,title,color):
+func handwheel(root,key,color):
 	var n=panel(root,key,PI/2)
-	plaque(n,Vector3(0,-.327,-.143),title,.572)
+	plaque(n,Vector3(0,-.327,-.143),"−  МАШИНЫ    /    ТЯГА  +" if key=="divider" else "−  ЗАКРЫТЬ    /    ОТКРЫТЬ  +",.802)
 	cyl(n,Vector3.FORWARD*.097,.049,.204,BRASS,ZAX)
 	var wheel=group(n)
 	for i in 4:
@@ -108,12 +105,24 @@ func handwheel(root,key,title,color):
 func engine_room(section):
 	for k in rotors: handles.erase(k)
 	rotors.clear()
-	sprays.clear()
 	for k in ["lubricator","bypass","repair"]:
 		handles.erase(k)
 		pivot_handles.erase(k)
+	printers.erase("mechanic_note")
+	handles.erase("mechanic_note")
 	if not section: return
 	var root=group(section)
+	printer(root,"mechanic_note",2,-PI/2)
+	box(root,Vector3(1.69,1.39,7.14),Vector3(.24,1.81,.59),IRON)
+	for dz in [-.225,.225]:
+		cyl(root,Vector3(1.57,.745,7.14+dz),.047,1.21,COPPER)
+	var split=panel(root,"divider",PI/2)
+	box(split,Vector3(0,.225,-.275),Vector3(1.02,1.53,.237),IRON)
+	box(split,Vector3(0,.225,-.167),Vector3(1.,1.475,.042),ENAMEL)
+	station_sign(split,"РАСПРЕДЕЛИТЕЛЬ","МАШИНЫ    /    ТЯГА","73c7ba")
+	dial(split,Vector3(-.198,.505,-.137),"aux_bar","МАШ. БАР",16.,5.,false)
+	dial(split,Vector3(.198,.505,-.137),"main_bar","ТЯГА БАР",16.,6.,false)
+	handwheel(root,"divider","73c7ba")
 	for i in 3:
 		var key=VALVES[i]
 		var at=Crew.POINTS[key]
@@ -123,22 +132,24 @@ func engine_room(section):
 		box(back,Vector3(0,.225,-.167),Vector3(1.097,1.475,.042),ENAMEL)
 		for s in [-1,1]:
 			cyl(back,Vector3(.516*s,.211,-.125),.017,1.417,BRASS)
-		dial(back,Vector3(0,.51,-.137),["voltage","air","pump"][i],["ТОК %","ВОЗДУХ %","НАСОС %"][i],100.,[35.,28.,10.][i],false)
-		status_lamp(back,Vector3(.343,.508,-.134),key)
-		handwheel(root,key,["ГЕНЕРАТОР","КОМПРЕССОР","НАСОСЫ"][i],[RED,BLUE,TEAL][i])
+		dial(back,Vector3(-.214,.51,-.137),["voltage","air","pump"][i],["НАПР. %","ВОЗДУХ %","НАСОС %"][i],100.,[35.,28.,10.][i],false)
+		dial(back,Vector3(.14,.51,-.137),i,"ТЕМП. °C",140.,95.)
+		status_lamp(back,Vector3(.361,.508,-.134),key)
+		var paint=[BRASS,"328ada","43ac6b"][i]
+		station_sign(back,["ГЕНЕРАТОР","КОМПРЕССОР","НАСОС"][i],["СВЕТ   /   ПРОЖЕКТОР","ВОЗДУХ   /   ТОРМОЗА","ВОДА   /   ИНЖЕКТОР"][i],paint)
+		handwheel(root,key,paint)
 		var key2=["lubricator","bypass","repair"][i]
 		var panel2=panel(root,key2,-PI/2)
 		box(panel2,Vector3(0,.164,-.272),Vector3(1.067,1.403,.179),IRON)
 		dial(panel2,Vector3(0,.439,-.164),["oil","bearing_temp","brake_temp"][i],["МАСЛО %","БУКСА °C","ТОРМ. °C"][i],[100.,160.,400.][i],[28.,85.,265.][i],i!=0)
 		status_lamp(panel2,Vector3(-.356,.434,-.162),key2)
-		lever(root,key2,["СМАЗКА","ОБХОД","УТЕЧКА"][i],-PI/2,[GOLD,TEAL,RED][i])
-		if i==2:
-			for j in 6:
-				sprays.append(ball(panel2,Vector3.ZERO,Vector3.ONE*.058,mat("d3dcdb",0.,.16)))
+		paint=["e7842b",RED,"c9c4aa"][i]
+		station_sign(panel2,["СМАЗКА","ОБХОД","РЕМОНТ"][i],["МАСЛО   /   БУКСЫ","РЕЗЕРВНЫЙ КОНТУР","АГРЕГАТЫ"][i],paint)
+		lever(root,key2,["E   3 с","E   ВКЛ / ВЫКЛ","E   4,5 с"][i],-PI/2,paint)
 
 func setup(firebox):
-	telegraph("telegraph",PI/2)
-	telegraph("answer",0.)
+	printer(self,"telegraph",0,PI/2)
+	printer(self,"answer",1,0.)
 	lever(self,"purge","ПРОДУВКА",0.,BLUE)
 	lever(self,"ashpan","ЗОЛЬНИК",0.,BLACK)
 	lever(self,"ignite","РОЗЖИГ",0.,RED)
@@ -199,16 +210,17 @@ func update(cab,g,clock):
 	var s=g.loco.s
 	var voltage=clampf(s.voltage*.01,0.,1.)
 	power(voltage)
-	for pair in pointer_pairs:
-		pair[0].rotation.z=deg_to_rad(125.-50.*s.order)
-		pair[1].visible=s.reply>=0
-		pair[1].rotation.z=deg_to_rad(125.-50.*s.reply)
+	for device in printers.values(): device.sync(s,g.time)
 	for key in gauges:
 		var gauge=gauges[key]
-		if is_instance_valid(gauge[0]): gauge[0].rotation.z=deg_to_rad(126.-252.*clampf(s[key]/gauge[1],0.,1.))
+		if not is_instance_valid(gauge[0]): continue
+		var reading:float=s.unit_temp[key] if key is int else s[key]
+		gauge[0].rotation.z=deg_to_rad(126.-252.*clampf(reading/gauge[1],0.,1.))
 	for key in rotors:
 		rotors[key].rotation.z=-TAU*s[key]/50.
-	var status={"telegraph":s.ack,"answer":s.ack,"lubricator":s.oil>=28.,"bypass":s.bypass,"repair":not s.leak,"pump":s.pump>=10.,"generator":s.voltage>=35.,"compressor":s.air>=28.}
+	var status={"lubricator":s.oil>=28.,"bypass":s.bypass,"repair":not s.tripped.has(true),"pump":s.pump>=10.,"generator":s.voltage>=35.,"compressor":s.air>=28.}
+	for i in 3:
+		if s.tripped[i] or s.unit_temp[i]>=95.: status[VALVES[i]]=false
 	var active={"purge":float(s.purge),"ignite":float(s.lit),"bypass":float(s.bypass)}
 	shovel.position=Vector3(-1.49,.327,2.22)
 	shovel.rotation=Vector3(-1.36,0.,0.)
@@ -230,14 +242,8 @@ func update(cab,g,clock):
 		pivot_handles[key].rotation.x=lerpf(.18,1.24,active.get(key,0.))
 	for key in telltales:
 		if not is_instance_valid(telltales[key]): continue
-		var hot=not status[key] and key!="bypass"
+		var hot=not status[key] and (key!="bypass" or s.leak)
 		telltales[key].material_override=mat("34291e") if voltage<.05 else (mat("ff7943",0.,1.8) if hot else (mat("5cd78d",0.,1.2) if status[key] else mat("34291e")))
-	for i in sprays.size():
-		var jet=sprays[i]
-		jet.visible=s.leak and not s.bypass
-		var t=fposmod(clock*1.6+i*.167,1.)
-		jet.position=Vector3(.327+t*.081,.05+t*.61,.113+t*.294)
-		jet.scale=Vector3.ONE*(.038+t*.085)
 	for i in 6:
 		var energy=clampf((s.heat[i]-170.)/810.,0.,1.)
 		var charge=clampf(s.bed[i]*6./g.loco.c.fireboxKg,0.,1.)

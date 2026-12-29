@@ -90,7 +90,8 @@ func height(id:int,x:float,north:float)->float:
 		return h[i]*(1.-u-v)+h[i+1]*u+h[i+STRIDE]*v
 	return h[i+STRIDE+1]*(u+v-1.)+h[i+1]*(1.-v)+h[i+STRIDE]*(1.-u)
 
-func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
+# Pure CPU buffers. Each streaming job owns its terrain and climate caches.
+func surface_data(id:int,c:Vector2i,liquid:=true)->Array:
 	var h=grid(id,c)
 	var verts=PackedVector3Array()
 	var wet_verts=PackedVector3Array()
@@ -101,14 +102,22 @@ func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
 	var indices=PackedInt32Array()
 	var wet_indices=PackedInt32Array()
 	var current=PackedVector2Array()
+	var origin=Route.offset(id,c.y*128.)
 	for z in N+1:
+		# Route height and tangent are shared by all vertices in a row.
+		var north=c.y*128+z*STEP
+		var row=Route.offset(id,north)
+		var right=Route.tangent(id,north).x-Vector3.RIGHT
 		for x in N+1:
 			var i=(z+1)*STRIDE+x+1
 			var wx=c.x*128+x*STEP
 			var wz=c.y*128+z*STEP
 			var bed=h[i]
 			if absf(wx)<21 and river_gap(id,wx,wz)<18: bed=WATER-1.1
-			var warped=Route.local(id,c,Vector3(x*STEP,bed,-z*STEP))
+			var shift=row
+			var lift=smoothstep(-2.48,-1.86,bed)
+			shift.y*=lift if wx<0 else lift*(1.-smoothstep(60.,136.,absf(wx)))
+			var warped=Vector3(x*STEP,bed,-z*STEP)+shift+right*maxf(0.,wx)*(1.-smoothstep(10.,110.,absf(wx)))-origin
 			verts.append(warped)
 			if liquid:
 				warped.y=bed
@@ -135,13 +144,39 @@ func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR]=zones
 	arrays[Mesh.ARRAY_TEX_UV2]=extra
 	arrays[Mesh.ARRAY_INDEX]=indices
+	var water_arrays=[]
+	if not wet_indices.is_empty():
+		water_arrays=arrays.duplicate()
+		water_arrays[Mesh.ARRAY_VERTEX]=wet_verts
+		water_arrays[Mesh.ARRAY_INDEX]=wet_indices
+		water_arrays[Mesh.ARRAY_TEX_UV2]=current
+	return [arrays,water_arrays]
+
+# Preserve every boundary vertex so adjacent levels can never open a crack.
+static func coarse_indices()->PackedInt32Array:
+	var out=PackedInt32Array()
+	const D=4
+	const W=N+1
+	for z in range(0,N,D):
+		for x in range(0,N,D):
+			var a=z*W+x
+			var mid=a+2*W+2
+			for edge in [[a,W,x==0],[a+D*W,1,z==N-D],[a+D*W+D,-W,x==N-D],[a+D,-1,z==0]]:
+				var steps=D if edge[2] else 1
+				var stride=edge[1]*(D/steps)
+				for k in steps:
+					var v=edge[0]+k*stride
+					out.append(mid)
+					out.append(v)
+					out.append(v+stride)
+	return out
+
+static func upload(arrays:Array)->ArrayMesh:
 	var result=ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	if not wet_indices.is_empty():
-		arrays[Mesh.ARRAY_VERTEX]=wet_verts
-		arrays[Mesh.ARRAY_INDEX]=wet_indices
-		arrays[Mesh.ARRAY_TEX_UV2]=current
-		var surface=ArrayMesh.new()
-		surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		liquid.mesh=surface
 	return result
+
+func mesh(id:int,c:Vector2i,liquid:MeshInstance3D=null)->ArrayMesh:
+	var data=surface_data(id,c,liquid!=null)
+	if liquid and data[1]: liquid.mesh=upload(data[1])
+	return upload(data[0])

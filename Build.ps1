@@ -77,6 +77,7 @@ Invoke-GodotBuildStep 'crew' $Godot @('--headless','--path','.','--script','res:
 Invoke-GodotBuildStep 'journey' $Godot @('--headless','--path','.','--script','res://tests/journey.gd','--quit-after','12')
 Invoke-GodotBuildStep 'watch' $Godot @('--headless','--path','.','--script','res://tests/watch.gd','--quit-after','12')
 Invoke-GodotBuildStep 'route_signs' $Godot @('--headless','--path','.','--script','res://tests/route_signs.gd','--quit-after','12')
+Invoke-GodotBuildStep 'dispatch' $Godot @('--headless','--path','.','--script','res://tests/dispatch.gd','--quit-after','12')
 Invoke-GodotBuildStep 'license' $Godot @('--headless','--path','.','--script','res://tools/licenses.gd','--',('"' + $win + '\Godot-Licenses.txt"'))
 Invoke-GodotBuildStep 'export' $Godot @('--headless','--path','.','--export-release','"Windows x64"',('"' + $exe + '"'))
 if (!(Test-Path -LiteralPath $exe)) { throw 'Godot did not generate the executable.' }

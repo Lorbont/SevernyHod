@@ -104,7 +104,7 @@ func apply_preferences():
 	Options.audio(prefs)
 	if not checking and prefs.has_section_key("game","fullscreen"):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if prefs.get_value("game","fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED)
-	get_viewport().msaa_3d=Viewport.MSAA_2X if prefs.get_value("game","msaa",true) else Viewport.MSAA_DISABLED
+	Options.apply_video(prefs,get_viewport())
 
 func show_page(which):
 	screen=which
@@ -171,7 +171,11 @@ func activate(action):
 			launch_game({"join":target})
 		"previous","next":
 			page=posmod(page+(1 if action=="next" else -1),ceili(saves.size()/4.0))
-		"fullscreen","msaa":
+		"uhd_scale":
+			Options.cycle_scale(prefs)
+			prefs.save(CONFIG)
+			Options.apply_video(prefs,get_viewport())
+		"fullscreen","msaa","uhd620":
 			prefs.set_value("game",action,not prefs.get_value("game",action,action=="msaa"))
 			prefs.save(CONFIG)
 			apply_preferences()
@@ -298,7 +302,7 @@ func option(k,title,y,subtitle:="",width:=407,x:=90):
 func slider(k,title,y):
 	var v:float=Options.get_amount(prefs,k)
 	var c:=GOLD if selected==links.size() else BONE
-	links.append([Rect2(90,y,419,74),k])
+	links.append([Rect2(90,y,419,62),k])
 	text(92,y+24,title,20,c)
 	text(400,y+24,Options.display(k,v),19,c,false,98,HORIZONTAL_ALIGNMENT_RIGHT)
 	line(Vector2(96,y+53),Vector2(498,y+53),Color("a9937c"),5)
@@ -371,13 +375,17 @@ func _draw():
 					option("next","Дальше",601,"",202,295)
 				option("new","Новая поездка",667)
 			"settings":
-				var y=249
+				var y=236
 				for key in Options.LABELS:
 					slider(key,Options.LABELS[key],y)
-					y+=72
+					y+=62
 				slider("sens","Чувствительность мыши",y)
-				option("fullscreen","Во весь экран     ·     "+("Вкл" if prefs.get_value("game","fullscreen",false) else "Выкл"),610)
-				option("msaa","Сглаживание     ·     "+("2×" if prefs.get_value("game","msaa",true) else "Выкл"),673)
+				option("fullscreen","Во весь экран     ·     "+("Вкл" if prefs.get_value("game","fullscreen",false) else "Выкл"),553)
+				option("uhd620","Intel UHD 620     ·     "+("Вкл" if Options.eco(prefs) else "Выкл"),615)
+				if Options.eco(prefs):
+					option("uhd_scale","Масштаб 3D    ·    %d %%    /    до 720p"%Options.scale_percent(prefs),677)
+				else:
+					option("msaa","Сглаживание     ·     "+("2×" if prefs.get_value("game","msaa",true) else "Выкл"),677)
 			"controls":
 				var rows=[
 					["WASD   /   Shift","Ходьба   /   Бег"],

@@ -1,6 +1,7 @@
 extends Node3D
 ## One skinned GLB instance per crew member. Only pose data lives on the client.
 const MODEL = preload("res://src/player/railworker.glb")
+const Teleprinter = preload("res://src/teleprinter.gd")
 const COLORS = ["495d7b", "965040", "416858", "755779", "896432", "416779"]
 const SIDES = ["L", "R"]
 
@@ -28,6 +29,40 @@ var foot_mix := 0.0
 var foot_clip := "Walk"
 var leg_tracks := {}
 var finger_tracks := [[], []]
+var paper: Teleprinter
+var paper_note := []
+var read_amount := 0.0
+const Wrench=preload("res://src/wrench_view.gd")
+var wrench_index:=-1
+var wrench_pose:=Transform3D.IDENTITY
+
+
+func spanner_grip(p,first:bool,aim:Vector3,time:float)->Vector3:
+	var basis_tool:Basis
+	var target:Vector3
+	if p.use in ["joint","repair"]:
+		# The jaws stay on the nut while the hand moves in an arc.
+		var turn:=sin(time*TAU*1.35)
+		var facing:=global_position-aim
+		facing.y=0.
+		var angle:=atan2(facing.x,facing.z)
+		basis_tool=Basis(Vector3.UP,angle)*Basis(Vector3.BACK,.49*turn+2.17)
+		target=aim+basis_tool*(Wrench.GRIP-Wrench.BITE+Vector3.BACK*(.115 if p.use=="joint" else .045))
+	else:
+		var eye=get_viewport().get_camera_3d() if first else null
+		var sway:=sin(stride)*.009
+		var breath:=sin(time*2.7)*.006
+		if eye:
+			var zoom:=clampf(eye.fov/72.,.65,1.)
+			target=eye.to_global(Vector3(.175*zoom+sway,-.202*zoom+breath,-.46))
+			basis_tool=eye.global_basis*Basis.from_euler(Vector3(-.25,-.36,-.22+sway))
+		else:
+			target=to_global(Vector3(.27+sway,1.14+breath,-.37))
+			basis_tool=global_basis*Basis.from_euler(Vector3(-.48,-.29,-.18+sway))
+	wrench_pose=global_transform.affine_inverse()*Transform3D(basis_tool,target-basis_tool*Wrench.GRIP)
+	return target
+
+
 func build(idx: int):
 	slot = idx
 	model = MODEL.instantiate()
@@ -223,6 +258,28 @@ func grasp(i: int, goal: Vector3, weight: float):
 	orient(c, hand_basis, weight)
 
 
+func hold_order(note: Array, time: float, first: bool):
+	# The slip is a snapshot, including its original station and dispatch time.
+	if paper == null or paper_note != note:
+		if paper != null:
+			paper.free()
+		paper_note = note.duplicate()
+		paper = Teleprinter.new()
+		model.add_child(paper)
+		paper.name = "OrderSlip"
+		paper.held_paper(paper_note)
+		# Stationery mark on the reverse, facing crewmates across the desk.
+		var ink := "b99b73"
+		paper.ring(paper, Vector3(0, 0, -.0035), .048, .0014, ink)
+		paper.lettering(paper, Vector3(0, 0, -.004), "04", .042, ink, Vector3(0, PI, 0))
+		for side in [-1, 1]:
+			paper.box(paper, Vector3(.134 * side, 0, -.0035), Vector3(.134, .003, .001), ink)
+	var breath := sin(time * 2.3 + slot)
+	paper.position = Vector3(.008 * breath, 1.305 + .007 * breath - .18 * (1.0 - read_amount), -.419)
+	paper.rotation = Vector3(-.59 + .018 * breath, .065, -.043 + .014 * breath)
+	paper.visible = not first and read_amount > .85
+
+
 func animate(id, p, cab, g, first: bool, dt: float):
 	if not seated:
 		position = p.pos
@@ -231,10 +288,20 @@ func animate(id, p, cab, g, first: bool, dt: float):
 		seated = true
 	var k: String = p.use
 	var carrying: bool = g.bucket.owner == id
-	var putting: bool = not carrying and g.bucket.owner == 0 and g.bucket.placed_by == id and g.time - g.bucket.placed_at < 0.83 and k == ""
+	var reading: bool = p.get("reading", false) and p.get("note", []).size() == 4
+	read_amount = move_toward(read_amount, 1.0 if reading else 0.0, dt * 7.5)
+	if reading:
+		hold_order(p.note, g.time, first)
+	elif paper != null:
+		paper.visible = false
+	var putting: bool = not reading and not carrying and g.bucket.owner == 0 and g.bucket.placed_by == id and g.time - g.bucket.placed_at < 0.83 and k == ""
 	var lifting: bool = carrying and g.time - g.bucket.picked_at < 0.83 and k == ""
 	var handling := k in ["fire", "hopper"]
 	var working := k != "" and not handling
+	wrench_index=-1
+	if not (carrying or reading or putting or p.has("climb")) and k in ["","joint","repair"]:
+		wrench_index=p.get("loose",-1)
+		if p.get("equipped",-1)>=0: wrench_index=p.slots[p.equipped]
 	var key := "Idle"
 	var phase: float = fposmod((g.time + slot * 0.41) / 3.0, 1)
 	var follow := 1 - exp(-dt * 24)
@@ -261,19 +328,22 @@ func animate(id, p, cab, g, first: bool, dt: float):
 	var aim := Vector3.ZERO
 	if working:
 		aim = cab.aim(k)
-	hand_side = p.arm
+	hand_side = 1 if wrench_index>=0 else p.arm
+	if wrench_index>=0:
+		aim=spanner_grip(p,first,aim,g.time)
 	var action_age: float = g.time - p.started_at + dt
 	if working:
 		key = "ReachRight" if hand_side else "ReachLeft"
 		phase = minf(action_age / 0.43, 1.0)
 		if k == "whistle":
 			key = "Pull"
-		elif k == "injector":
+		elif k in ["injector","divider","generator","pump","compressor"]:
 			key = "Wheel"
-			phase = fposmod(g.loco.s.injector * 0.02, 1)
+			phase = fposmod(g.loco.s[k] * 0.02, 1)
 	sample(key, phase, dt)
 	var head := skeleton.find_bone("Head")
-	var look := Quaternion(Vector3.RIGHT, clampf(p.pitch * 0.48, -0.42, 0.32))
+	var pitch := lerpf(clampf(p.pitch * 0.48, -0.42, 0.32), -.48, read_amount)
+	var look := Quaternion(Vector3.RIGHT, pitch)
 	skeleton.set_bone_pose_rotation(head, skeleton.get_bone_pose_rotation(head) * look)
 	var step := Vector3.ZERO
 	if working or handling or lifting or putting:
@@ -298,7 +368,10 @@ func animate(id, p, cab, g, first: bool, dt: float):
 		lean(hand_side, aim, smoothstep(0, 0.18, action_age))
 	for i in 2:
 		var engaged := false
-		if working and i == hand_side:
+		if reading:
+			hand_goals[i] = paper.to_global(Vector3((i * 2 - 1) * .224, -.056, 0))
+			engaged = true
+		elif (working or wrench_index>=0) and i == hand_side:
 			hand_goals[i] = aim
 			engaged = true
 		elif carrying or putting:
@@ -310,12 +383,18 @@ func animate(id, p, cab, g, first: bool, dt: float):
 		weights[i] = move_toward(weights[i], 1 if engaged else 0, dt * 7.5)
 		if weights[i] > 0:
 			grasp(i, hand_goals[i], weights[i])
-			if carrying and working and i != hand_side:
+			if reading:
+				layer("Grip", .65, finger_tracks[i], weights[i])
+			elif (wrench_index>=0 and i==1) or (carrying and working and i != hand_side):
 				layer("Grip", 1.0, finger_tracks[i], weights[i])
+	if wrench_index>=0 and not first and not working:
+		# Follow the real palm while the worker steps into reach.
+		var palm:Vector3=sockets.Grip_R.global_position
+		wrench_pose.origin=to_local(palm)-wrench_pose.basis*Wrench.GRIP
 	for piece in upper_body:
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if first else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for piece in arms:
-		var used: bool = working and piece.name.ends_with("_" + SIDES[hand_side])
+		var used: bool = (working or wrench_index>=0) and piece.name.ends_with("_" + SIDES[hand_side])
 		var hidden := first and not (used or carrying or putting)
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if hidden else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 

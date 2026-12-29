@@ -42,9 +42,11 @@ func bridge_checks():
 	var sim=Crew.new()
 	sim.join(1)
 	var p=sim.players[1]
-	var keys=["regulator","reverser","brake","independent","sander","whistle","headlight","pressure","speed","pipe","sand"]
+	var keys=["regulator","reverser","brake","independent","sander","whistle","headlight","speed","pipe","sand"]
 	for key in keys:
 		expect(sim.reachable(1,key),"reach from driving position "+key)
+	expect(not sim.reachable(1,"pressure"),"no duplicate steam gauge in wheelhouse")
+	expect(sim.points.pipe.y>Crew.Ark.U and sim.points.pressure.y<Crew.Ark.U,"brake pipe upstairs, steam gauge downstairs")
 	var seq_no=1
 	expect(sim.start(1,"headlight",0,seq_no) and not sim.loco.s.headlight,"lights off")
 	p.pos=Vector3(1.04,0,0)
@@ -55,8 +57,52 @@ func bridge_checks():
 	p.pos=Crew.DRIVER
 	expect(sim.start(1,"headlight",0,seq_no+1) and sim.loco.s.headlight,"lights on")
 	p.pos=Vector3(-.84,0,0)
-	for key in ["damper","injector","door","temperature","water","emergency"]:
+	for key in ["damper","injector","door","temperature","pressure","water","emergency"]:
 		expect(sim.reachable(1,key),"retained boiler function "+key)
+	expect(not sim.start(1,"pressure",0,seq_no+2),"steam gauge is read-only")
+
+func cab_checks():
+	var sim=Crew.new()
+	sim.join(1)
+	var cab=preload("res://src/cab.gd").new()
+	root.add_child(cab)
+	cab.build(sim)
+	for key in ["pressure","pipe"]:
+		var needles=cab.find_children(key+" needle*","Node3D",true,false)
+		expect(needles.size()==1 and needles[0].position.distance_to(sim.points[key])<.05,"one physical gauge "+key)
+	var s=sim.loco.s
+	for state in [[9.,100.,"2d2926"],[7.,100.,"ffb642"],[5.,100.,"ff4731"],[5.,0.,"2d2926"]]:
+		s.pressure=state[0]
+		s.voltage=state[1]
+		cab.update_panel(s,sim.loco.c)
+		expect(cab.signals[4].material_override.albedo_color.is_equal_approx(Color(state[2])),"steam warning "+str(state))
+
+	var reader=preload("res://src/person.gd").new()
+	root.add_child(reader)
+	reader.build(1)
+	var p=sim.players[1]
+	p.note=[7,2,1,44.]
+	p.reading=true
+	for i in 12:
+		reader.animate(1,p,cab,sim,false,1./30.)
+	expect(reader.paper.visible and reader.paper_note==p.note,"remote crew sees order slip")
+	var sk=reader.skeleton
+	var head=sk.find_bone("Head")
+	var gaze=sk.get_bone_global_pose(head).basis*sk.get_bone_global_rest(head).basis.inverse()*Vector3.FORWARD
+	expect(gaze.y<-.3,"eyes lowered towards slip")
+	for side in ["_L","_R"]:
+		var wrist=sk.get_bone_global_pose(sk.find_bone("Hand"+side))
+		var grip=sk.to_global(wrist*reader.sockets["Grip"+side].position)
+		var edge=reader.paper.to_local(grip)
+		expect(absf(edge.z)<.012 and absf(absf(edge.x)-.2335)<.018 and absf(edge.y)<.154,"grip on paper "+side)
+	reader.animate(1,p,cab,sim,true,1./30.)
+	expect(not reader.paper.visible,"first person has its own page")
+	p.reading=false
+	for i in 12:
+		reader.animate(1,p,cab,sim,false,1./30.)
+	expect(not reader.paper.visible and reader.weights==[0.,0.],"hands free after closing")
+	reader.free()
+	cab.free()
 
 func deck_checks():
 	for side in [-1,1]:
@@ -96,6 +142,10 @@ func deck_checks():
 		expect(absf(p.pos.x)<.12 and p.pos.y==0 and absf(p.pos.z-1.68)<.15,"return to boiler room")
 
 func _initialize():
+	run.call_deferred()
+
+func run():
+	cab_checks()
 	running_checks()
 	bridge_checks()
 	deck_checks()

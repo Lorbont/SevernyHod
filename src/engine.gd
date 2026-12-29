@@ -249,11 +249,11 @@ func motion(dt: float):
 	s.mu = minf(c.maxAdhesion, c.adhesion[s.rail] + (c.sandBonus * sand_factor if s.sanding else 0.0))
 	s.brake_n = brakes(dt)
 	s.cutoff = cutoff(s.reverser)
-	var pf := clampf((s.pressure - c.minBar) / (c.nominalBar - c.minBar), 0, 1)
+	var pf := clampf((s.main_bar - c.minBar) / (c.nominalBar - c.minBar), 0, 1)
 	var demand: float = pf * s.regulator * 0.01 * s.cutoff / 75.0
 	if s.emergency or s.recharging or s.water_lock:
 		demand = 0.0
-	demand*=(.73 if s.bypass else 1.)*(.44 if s.purge else 1.)*(1.-s.condensate*.0065)
+	demand*=(.44 if s.purge else 1.)*(1.-s.condensate*.0065)
 	var effort: float = minf(c.maxForceN, c.maxPowerW / maxf(0.1, absf(s.speed))) * demand
 	# A fast valve opening temporarily unloads the driving axles.
 	surge = clampf(surge + maxf(0, s.regulator - last_reg) * 0.006 - dt * 0.18, 0, 0.42)
@@ -354,7 +354,7 @@ func boiler(dt: float):
 	var minutes := dt / 60.0
 	var available := minf(s.tank, (100 - s.water) * c.boilerL * 0.01 + s.production * minutes)
 	s.flow = (
-		minf(c.injectorLMin * s.injector * 0.01 * minf(1.,s.pump/65.) * (.74 if s.bypass else 1.), available / minutes) if s.pressure >= c.minBar else 0.0
+		minf(c.injectorLMin * s.injector * 0.01 * minf(1.,Steam.Pipes.opening(s,2)/.65) * clampf(s.aux_bar/8.,0.,1.), available / minutes) if s.pressure >= c.minBar else 0.0
 	)
 	s.tank = maxf(0, s.tank - s.flow * minutes)
 	s.demand = Steam.steam_cost(s,c) + signal_steam(dt) / minutes
